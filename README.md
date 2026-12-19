@@ -1,4 +1,18 @@
-# Rattle
+<!-- Modified by s0ar, 2026-12-19 -->
+# Rattle (`rattle-macos`)
+
+> [!NOTE]
+> `rattle-macos` is an unofficial personal fork of [`anthropics/rattle`](https://github.com/anthropics/rattle) exploring macOS (Apple Silicon) support. It is not affiliated with or endorsed by Anthropic. Original Apache 2.0 `LICENSE`, `NOTICE`, and `third_party/` notices remain intact.
+
+## macOS port status
+
+- **Stage 1 (done).** `antt` and `antt-core` build natively on `aarch64-apple-darwin`, and `antt-elab` reads Mach-O `LC_UUID` so the on-disk proof cache works on macOS.
+- **Stage 2 (in progress).** Bootstrap `rattle` on Apple Silicon using a Lima `vz` Linux VM with Rosetta 2 (AVX2 verified) and Stage 0 complete. See [`macos/README.md`](macos/README.md).
+- **Stage 3 (planned).** Add x86-64 Mach-O output (running under Rosetta 2) and a `libSystem` OS layer while keeping AnTT contract verification (`requires`/`ensures`).
+
+---
+
+## Upstream README
 
 Research preview. Not maintained and not accepting contributions.
 

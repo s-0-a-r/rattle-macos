@@ -1,0 +1,27 @@
+minimumLimaVersion: 2.0.0
+
+base:
+- template:_images/ubuntu-26.04
+
+vmType: "vz"
+os: "Linux"
+arch: "aarch64"
+
+cpus: 8
+memory: "22GiB"
+disk: "60GiB"
+
+vmOpts:
+  vz:
+    rosetta:
+      enabled: true
+      binfmt: true
+
+mountType: "virtiofs"
+mounts:
+- location: "~"
+  writable: true
+
+containerd:
+  system: false
+  user: true
