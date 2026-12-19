@@ -449,10 +449,11 @@ fn build_stamp() -> &'static (String, Option<String>) {
 }
 
 /// The running executable's build id, in hex: the linker's own hash of the file it wrote, kept in
-/// a note inside the file ([`build_id_of`]). Read from the file the process was started from:
-/// `/proc/self/exe` opens that file even after a rebuild has put another at its path. `Err`: why
-/// there is none to read, and what to do about it.
+/// the binary's note or UUID load command ([`build_id_of`]). `Err`: why there is none to read, and
+/// what to do about it.
+#[cfg(target_os = "linux")]
 fn linker_build_id() -> Result<String, String> {
+    // `/proc/self/exe` opens the file the process started from even after a rebuild replaces its path.
     let mut exe = std::fs::File::open("/proc/self/exe").map_err(|e| {
         format!("it cannot open its own executable to read the build id (/proc/self/exe: {e}). antt finds its executable through /proc, as on Linux: on a system without it there is no cache")
     })?;
@@ -461,16 +462,57 @@ fn linker_build_id() -> Result<String, String> {
     })
 }
 
-/// The GNU build id of a 64-bit little-endian ELF file, in hex; `None` for any other file, for one
-/// linked without a build id, and for one whose headers do not hold together. It is the note
-/// named `GNU` of type 3 in a `PT_NOTE` segment. Three reads where the first such segment holds it:
-/// the file header, the table of program headers, the segment.
+#[cfg(target_os = "macos")]
+fn linker_build_id() -> Result<String, String> {
+    let path = std::env::current_exe().map_err(|e| {
+        format!("it cannot locate its own executable via current_exe to read the LC_UUID build id ({e})")
+    })?;
+    let mut exe = std::fs::File::open(&path).map_err(|e| {
+        format!(
+            "it cannot open its own executable from current_exe ({}: {e}) to read the LC_UUID build id",
+            path.display()
+        )
+    })?;
+    build_id_of(&mut exe).ok_or_else(|| {
+        "its executable has no LC_UUID build id that antt can read from a 64-bit little-endian Mach-O file".to_string()
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn linker_build_id() -> Result<String, String> {
+    Err("there is no supported build id lookup on this operating system (supported: Linux ELF PT_NOTE and macOS Mach-O LC_UUID)".to_string())
+}
+
+fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+    let end = at.checked_add(4)?;
+    Some(u32::from_le_bytes(b.get(at..end)?.try_into().ok()?))
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The linker build id of a 64-bit little-endian ELF file (`GNU` note of type 3 in `PT_NOTE`) or
+/// a 64-bit little-endian Mach-O file (`LC_UUID` load command), in hex; `None` for any other file
+/// or malformed headers.
 fn build_id_of(file: &mut (impl std::io::Read + std::io::Seek)) -> Option<String> {
+    use std::io::SeekFrom;
+    const ELF_MAGIC: [u8; 4] = *b"\x7fELF";
+    const MACHO64_LE: [u8; 4] = 0xfeed_facfu32.to_le_bytes();
+    let mut magic = [0u8; 4];
+    file.seek(SeekFrom::Start(0)).ok()?;
+    file.read_exact(&mut magic).ok()?;
+    match magic {
+        ELF_MAGIC => elf_build_id_of(file),
+        MACHO64_LE => macho_uuid_of(file),
+        _ => None,
+    }
+}
+
+fn elf_build_id_of(file: &mut (impl std::io::Read + std::io::Seek)) -> Option<String> {
     use std::io::SeekFrom;
     let u16_at =
         |b: &[u8], at: usize| Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?));
-    let u32_at =
-        |b: &[u8], at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
     let u64_at =
         |b: &[u8], at: usize| Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?));
     let mut head = [0u8; 64];
@@ -517,12 +559,41 @@ fn build_id_of(file: &mut (impl std::io::Read + std::io::Seek)) -> Option<String
     None
 }
 
+fn macho_uuid_of(file: &mut (impl std::io::Read + std::io::Seek)) -> Option<String> {
+    use std::io::SeekFrom;
+    const LC_UUID: u32 = 0x1b;
+    const MAX_CMDS: usize = 1 << 20;
+    let mut head = [0u8; 32];
+    file.seek(SeekFrom::Start(0)).ok()?;
+    file.read_exact(&mut head).ok()?;
+    let ncmds = u32_at(&head, 16)? as usize;
+    let sizeofcmds = u32_at(&head, 20)? as usize;
+    if sizeofcmds > MAX_CMDS {
+        return None;
+    }
+    let mut cmds = vec![0u8; sizeofcmds];
+    file.read_exact(&mut cmds).ok()?;
+    let mut p = 0;
+    for _ in 0..ncmds {
+        let cmd = u32_at(&cmds, p)?;
+        let cmdsize = u32_at(&cmds, p + 4)? as usize;
+        let end = p.checked_add(cmdsize)?;
+        if cmdsize < 8 || end > cmds.len() {
+            return None;
+        }
+        if cmd == LC_UUID && cmdsize >= 24 {
+            return Some(hex_lower(&cmds[p + 8..p + 24]));
+        }
+        p = end;
+    }
+    None
+}
+
 /// The build id among `notes`. Each note has the lengths of its name and its contents and its type, four bytes each,
 /// then the name and the contents, each followed by padding up to an offset that is a multiple of `to`.
 fn build_id_among(notes: &[u8], to: usize) -> Option<String> {
     const NT_GNU_BUILD_ID: usize = 3;
-    let u32_at =
-        |at: usize| Some(u32::from_le_bytes(notes.get(at..at + 4)?.try_into().ok()?) as usize);
+    let u32_at = |at: usize| Some(u32_at(notes, at)? as usize);
     let pad = |n: usize| n.checked_next_multiple_of(to);
     let mut p = 0;
     loop {
@@ -531,7 +602,7 @@ fn build_id_among(notes: &[u8], to: usize) -> Option<String> {
         let contents = pad(name.checked_add(name_len)?)?;
         let id = notes.get(contents..contents.checked_add(len)?)?;
         if kind == NT_GNU_BUILD_ID && notes[name..name + name_len] == *b"GNU\0" && !id.is_empty() {
-            return Some(id.iter().map(|b| format!("{b:02x}")).collect());
+            return Some(hex_lower(id));
         }
         p = pad(contents + len)?;
     }
@@ -6488,10 +6559,82 @@ mod header_tests {
         assert_eq!(read(b"#!/bin/sh\n".to_vec()), None);
     }
 
+    #[test]
+    fn macho_uuid_is_read_from_load_commands() {
+        let cmd = |kind: u32, body: &[u8]| -> Vec<u8> {
+            let mut v = Vec::new();
+            v.extend(kind.to_le_bytes());
+            v.extend(((8 + body.len()) as u32).to_le_bytes());
+            v.extend(body);
+            v
+        };
+        let macho = |ncmds: u32, sizeofcmds: u32, cmds: &[u8]| -> Vec<u8> {
+            let mut f = vec![0u8; 32];
+            f[..4].copy_from_slice(&0xfeed_facfu32.to_le_bytes());
+            f[16..20].copy_from_slice(&ncmds.to_le_bytes());
+            f[20..24].copy_from_slice(&sizeofcmds.to_le_bytes());
+            f.extend(cmds);
+            f
+        };
+        let read = |bytes: Vec<u8>| build_id_of(&mut std::io::Cursor::new(bytes));
+        let uuid: [u8; 16] = [
+            0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54,
+            0x32, 0x10,
+        ];
+        let expected = "0123456789abcdeffedcba9876543210";
+        let uuid_cmd = cmd(0x1b, &uuid);
+
+        assert_eq!(
+            read(macho(1, uuid_cmd.len() as u32, &uuid_cmd)).as_deref(),
+            Some(expected)
+        );
+
+        let mut two = cmd(0x19, &[0u8; 64]);
+        two.extend(&uuid_cmd);
+        assert_eq!(
+            read(macho(2, two.len() as u32, &two)).as_deref(),
+            Some(expected)
+        );
+
+        let whole = macho(1, uuid_cmd.len() as u32, &uuid_cmd);
+        for cut in [0, 4, 16, 31, 32, whole.len() - 1] {
+            assert_eq!(read(whole[..cut].to_vec()), None, "{cut}");
+        }
+
+        for bad_size in [0u32, 4, 7] {
+            let mut bad = vec![0u8; 8];
+            bad[..4].copy_from_slice(&0x19u32.to_le_bytes());
+            bad[4..8].copy_from_slice(&bad_size.to_le_bytes());
+            bad.extend(&uuid_cmd);
+            assert_eq!(read(macho(2, bad.len() as u32, &bad)), None, "{bad_size}");
+        }
+
+        let mut past_end = uuid_cmd.clone();
+        past_end[4..8].copy_from_slice(&((uuid_cmd.len() as u32) + 8).to_le_bytes());
+        assert_eq!(read(macho(1, uuid_cmd.len() as u32, &past_end)), None);
+
+        let short_uuid = cmd(0x1b, &uuid[..12]);
+        assert_eq!(read(macho(1, short_uuid.len() as u32, &short_uuid)), None);
+
+        let other_cmd = cmd(0x19, &[0u8; 16]);
+        assert_eq!(read(macho(1, other_cmd.len() as u32, &other_cmd)), None);
+        assert_eq!(read(macho(0, 0, &[])), None);
+
+        assert_eq!(read(macho(1, (1 << 20) + 1, &[])), None);
+
+        assert_eq!(read(b"#!/bin/sh\n".to_vec()), None);
+        let mut macho32 = whole.clone();
+        macho32[..4].copy_from_slice(&0xfeed_faceu32.to_le_bytes());
+        assert_eq!(read(macho32), None);
+        let mut macho_be = whole;
+        macho_be[..4].copy_from_slice(&0xcffa_edfeu32.to_le_bytes());
+        assert_eq!(read(macho_be), None);
+    }
+
     /// The build's stamp joins a hash of the sources with the executable's build id, and
     /// the hash covers this crate and the workspace crates it depends on, as `build.rs` reads
     /// them off the manifests: a new one changes this list, to be renewed knowingly.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn the_build_stamp_names_sources_and_executable() {
         let (stamp, unidentified) = build_stamp();
