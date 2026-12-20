@@ -134,6 +134,13 @@ pub fn darwin_stub(name: &str, index: u32) -> Definition {
     define(Declaration::foreign(name), asm.finish_short())
 }
 
+/// Satisfies `adapters::add`'s unconditional `_enter` import for one-way Darwin executables.
+pub fn darwin_unused_enter() -> Definition {
+    let mut asm = Assembler::new();
+    asm.emit(assembler::Instruction::Ud2);
+    define(adapters::enter(), asm.finish_short())
+}
+
 fn replacement(symbol: Symbol, is_library: bool, reserve: i32) -> Option<Code> {
     if symbol == Symbol::Runtime(Runtime::Spawn) {
         Some(spawn(reserve))
