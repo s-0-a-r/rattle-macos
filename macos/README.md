@@ -81,7 +81,21 @@ Measured wall-clock times on Apple M5 (32 GiB RAM, 8 vCPUs allocated to `rattle-
 
 ## Build and run native macOS x86-64 binaries
 
-Link standalone Rattle objects for macOS inside `rattle-bootstrap:latest` with `--target x86-64-macos` (which emits a standalone ELF64 `.rtimg` without `--image`), then wrap that image into a Mach-O x86-64 executable on macOS using `macos/rattle-link-macos.sh`. The resulting binary runs natively on Apple Silicon under Rosetta 2 with no Linux VM at runtime.
+Build a standalone Rattle source file directly into a native Mach-O x86-64 executable with one command. The wrapper streams sources into the `rattle-linux` VM, runs `rattle build --unproved --target x86-64-macos` inside `rattle-bootstrap:latest` (lazily caching standard library `.rtg` exports under `build/stage3-built/`), and wraps the resulting `.rtimg` with `macos/rattle-link-macos.sh`. The resulting binary runs natively on Apple Silicon under Rosetta 2 with no Linux VM at runtime.
+
+```sh
+bash macos/rattle-macos-build.sh app.rt ./app
+./app
+```
+
+Common options for `macos/rattle-macos-build.sh`:
+
+- `--src-dir DIR` compiles a multi-file crate rooted inside `DIR`.
+- `--no-std` builds a bare crate without prebuilt standard library crates.
+- `--baseline` selects baseline code generation instead of dev mode.
+- `--crate-name NAME` overrides the crate name derived from `<root.rt>`.
+
+To invoke `rattle build` or `rattle link` directly inside `rattle-bootstrap:latest`:
 
 ```sh
 limactl shell rattle-linux -- nerdctl run --rm --platform linux/amd64 \
@@ -92,6 +106,8 @@ limactl shell rattle-linux -- nerdctl run --rm --platform linux/amd64 \
 bash macos/rattle-link-macos.sh out/hello.rtimg hello
 ./hello
 ```
+
+`--target x86-64-macos` is supported by `build` (dev and `--baseline`, not `-O3`) and `link` (without `--image`).
 
 `macos/darwin_host.c` supplies the `Starter::Darwin` runtime host table:
 
