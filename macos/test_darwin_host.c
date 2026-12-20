@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -360,6 +361,9 @@ static void test_fs_and_getdents64(void) {
 }
 
 int main(void) {
+    assert(offsetof(RattleDarwinHost, shims) == 64);
+    assert(offsetof(RattleDarwinHost, shim_count) == 72);
+    assert(C_STACK_MARGIN >= 256ull * 1024ull);
     test_errno_mapping();
     test_open_flags();
     test_memory_and_wait();

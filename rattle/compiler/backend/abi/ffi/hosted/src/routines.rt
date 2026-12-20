@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-21
 
 //! The routines in which a hosted program differs from a standalone one.
 //!
@@ -119,6 +120,15 @@ pub fn stub(name: &str, distance: u64) -> Definition {
     asm.refer(LoadAddress(R11), Symbol::Marker(Marker::LoadAddress));
     asm.emit(MovAbs(R10, distance));
     asm.emit(Alu(Sub, R11, Reg(R10)));
+    asm.emit(adapters::bound_floats());
+    asm.emit(JumpIndirect(R11));
+    define(Declaration::foreign(name), asm.finish_short())
+}
+
+/// Defines a foreign function as an indirect jump through `RattleDarwinHost::shims[index]`.
+pub fn darwin_stub(name: &str, index: u32) -> Definition {
+    let mut asm = Assembler::new();
+    runtime::load_darwin_shim(&mut asm, index);
     asm.emit(adapters::bound_floats());
     asm.emit(JumpIndirect(R11));
     define(Declaration::foreign(name), asm.finish_short())

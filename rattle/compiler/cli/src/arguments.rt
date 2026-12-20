@@ -137,6 +137,8 @@ limits of the interpreter; the last three also hold for constants:
 options of build and link:
   --target NAME  x86-64-linux (default) or x86-64-macos, which emits a standalone image
                  for macos/rattle-link-macos.sh (not valid with --image or build -O3)
+  --darwin-shims FILE
+                 with link --target x86-64-macos, write the C table of RattleDarwinHost shims
 
 options of link and verdict:
   --stack-size BYTES   the stack size to use when `ulimit -s` is too large (default: 8 MiB)
@@ -206,6 +208,7 @@ pub struct Arguments<'a> {
     pub codegen_output: Option<&'a str>,
     pub export_output: Option<&'a str>,
     pub image: Option<&'a str>,
+    pub darwin_shims: Option<&'a str>,
     pub axioms: Vec<&'a str>,
     /// Their names have dots, unlike a foreign function's path.
     pub logic_axioms: Vec<&'a str>,
@@ -264,6 +267,7 @@ impl<'a> Arguments<'a> {
             codegen_output: None,
             export_output: None,
             image: None,
+            darwin_shims: None,
             axioms: Vec::new(),
             logic_axioms: Vec::new(),
             logic: Vec::new(),
@@ -437,7 +441,7 @@ impl<'a> Arguments<'a> {
 
     fn check_outputs(&self) -> Result<(), String> {
         let overwrites = |path: &str| format!("error: writing {path} would overwrite an input");
-        match self.codegen_output.or(self.export_output) {
+        match self.codegen_output.or(self.export_output).or(self.darwin_shims) {
             _ if self.may_read(self.output) => Err(overwrites(self.output)),
             Some(path) if self.may_read(path) => Err(overwrites(path)),
             Some(path) if path == self.output => Err(format!("error: both outputs are {path}")),
@@ -514,6 +518,17 @@ impl<'a> Arguments<'a> {
     fn check_target(&self) -> Result<(), String> {
         if self.target.is_some() && !matches!(self.step, Step::Build | Step::Link) {
             return Err(String::from("error: only `build` and `link` take `--target`"));
+        }
+        if self.darwin_shims.is_some() {
+            if !matches!(self.step, Step::Link) {
+                return Err(String::from("error: only `link` takes `--darwin-shims`"));
+            }
+            if self.target() != Target::X86_64Macos {
+                return Err(String::from("error: `--darwin-shims` requires `--target x86-64-macos`"));
+            }
+            if self.image.is_some() {
+                return Err(String::from("error: `--darwin-shims` cannot be used with `--image`"));
+            }
         }
         if self.target() == Target::X86_64Macos {
             if self.image.is_some() {
@@ -628,6 +643,7 @@ impl<'a> Arguments<'a> {
             "--codegen-output" => return Err(format!("error: {value} doesn't end in `.rtc`")),
             "--if-io-tests" => self.if_io_tests.push(value),
             "--image" => self.image = Some(value),
+            "--darwin-shims" => self.darwin_shims = Some(value),
             "--axiom" if value.contains(".") => self.logic_axioms.push(value),
             "--axiom" => self.axioms.push(value),
             "--logic" => self.logic.push(value),
