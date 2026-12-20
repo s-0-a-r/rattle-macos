@@ -50,7 +50,7 @@ pub fn object(
         routine(Runtime::MapPages, "_map_pages", tail_jump(HOST_MAP_PAGES)),
         routine(Runtime::UnmapPages, "_unmap_pages", tail_jump(HOST_UNMAP_PAGES)),
         routine(Runtime::RemapPages, "_remap_pages", tail_jump(HOST_REMAP_PAGES)),
-        routine(Runtime::Spawn, "_spawn", tail_jump(HOST_SPAWN)),
+        routine(Runtime::Spawn, "_spawn", spawn_stub(reserve as i32)),
         routine(Runtime::Wait, "_wait", wait_stub()),
         routine(Runtime::Wake, "_wake", wake_stub()),
         routine(Runtime::IgnoreAction, "_ignore_action", ignore_action()),
@@ -158,6 +158,50 @@ fn wake_stub() -> Code {
     asm.emit(ZeroExtend(Rsi, Width::Bits32));
     load_host_fn(&mut asm, HOST_WAKE);
     asm.emit(JumpIndirect(R11));
+    asm.finish_short()
+}
+
+fn spawn_stub(reserve: i32) -> Code {
+    let mut asm = Assembler::new();
+    let trampoline = asm.new_label();
+    let to_trampoline = trampoline.label();
+
+    thread::load_locals_size(&mut asm);
+    asm.jump(LoadAddress(R8), to_trampoline);
+    load_host_fn(&mut asm, HOST_SPAWN);
+    asm.emit(JumpIndirect(R11));
+
+    asm.bind(trampoline);
+    // Entry `rsp % 16 == 8`: `(entry_descriptor: rdi, arg: rsi, stack_low: rdx, tls_block: rcx)`.
+    asm.emit(Alu(Sub, Rsp, Imm(56)));
+    asm.emit(Store(Width::Bits64, at(Rsp, 8), Rbx));
+    asm.emit(Store(Width::Bits64, at(Rsp, 16), Rbp));
+    asm.emit(Store(Width::Bits64, at(Rsp, 24), R12));
+    asm.emit(Store(Width::Bits64, at(Rsp, 32), R13));
+    asm.emit(Store(Width::Bits64, at(Rsp, 40), R14));
+    asm.emit(Store(Width::Bits64, at(Rsp, 48), R15));
+
+    asm.emit(Mov(R12, Reg(Rdi)));
+    asm.emit(Mov(R13, Reg(Rsi)));
+    asm.emit(Lea(R15, at(Rdx, reserve)));
+    asm.emit(Mov(Rsi, Reg(Rcx)));
+    thread::find_thread_pointer(&mut asm);
+    asm.emit(Mov(Rbp, Imm(0)));
+
+    asm.emit(Mov(Rdi, Reg(R13)));
+    asm.emit(Mov(R10, Reg(R12)));
+    asm.emit(Mov(Rax, Mem(at(R10, -8))));
+    asm.emit(CallIndirect(Rax));
+
+    asm.emit(Mov(Rbx, Mem(at(Rsp, 8))));
+    asm.emit(Mov(Rbp, Mem(at(Rsp, 16))));
+    asm.emit(Mov(R12, Mem(at(Rsp, 24))));
+    asm.emit(Mov(R13, Mem(at(Rsp, 32))));
+    asm.emit(Mov(R14, Mem(at(Rsp, 40))));
+    asm.emit(Mov(R15, Mem(at(Rsp, 48))));
+    asm.emit(Alu(Add, Rsp, Imm(56)));
+    asm.emit(Ret);
+
     asm.finish_short()
 }
 

@@ -78,3 +78,50 @@ Measured wall-clock times on Apple M5 (32 GiB RAM, 8 vCPUs allocated to `rattle-
 - Stage 2 `compile_with_prover` took 38m 36s, `build_image` took 11m 09s, and `link` took 32.6s.
 - Stage 3 `optimize` took 7m 13s and `link` took 4.4s.
 - Compiling the seven standard library crates and `tests/programs/hello` with `stage3/rattle` and running the result took 11s.
+
+## Build and run native macOS x86-64 binaries
+
+Link standalone Rattle objects for macOS inside `rattle-bootstrap:latest` with `--target x86-64-macos` (which emits a standalone ELF64 `.rtimg` without `--image`), then wrap that image into a Mach-O x86-64 executable on macOS using `macos/rattle-link-macos.sh`. The resulting binary runs natively on Apple Silicon under Rosetta 2 with no Linux VM at runtime.
+
+```sh
+limactl shell rattle-linux -- nerdctl run --rm --platform linux/amd64 \
+  -v /var/tmp/rattle-work:/work/rattle \
+  -v "$(pwd)/out:/host-out" \
+  rattle-bootstrap:latest \
+  /work/rattle/rattle/build/stage3/rattle link --unproved --target x86-64-macos --crate-name hello --output /host-out/hello.rtimg ...
+bash macos/rattle-link-macos.sh out/hello.rtimg hello
+./hello
+```
+
+`macos/darwin_host.c` supplies the `Starter::Darwin` runtime host table:
+
+- Memory management (`mmap`, `munmap`, and grow-only `remap_pages`).
+- Synchronization (`__ulock_wait` / `__ulock_wake` with clamped finite timeouts).
+- Threads (`pthread_create` with page-aligned per-thread `mmap` TLS blocks and stack guards via `spawn_stub` in `rattle/compiler/backend/runtime/src/darwin.rt`).
+- Core filesystem, process, and pipe syscalls including `getdents64` (via `__getdirentries64`), `statx` (including `st_birthtimespec`), `readlink` / `readlinkat` (mapping `/proc/self/exe` to `_NSGetExecutablePath`), `utimensat`, `flock`, `linkat`, `symlinkat`, `fchmodat`, `renameat2` (flags=0), `pipe2`, `dup3`, `fcntl`, `sched_getaffinity`, and `gettid`.
+
+Remaining boundaries out of scope for Stage 3B:
+
+- Networking, sockets, `epoll` / `kqueue`, signal delivery, `inotify`, `timerfd`, and xattrs.
+- Direct Mach-O emission, `--image` C FFI on macOS, and `rattle build --target x86-64-macos`.
+- `ioctl(TCGETS)` zeroes the 36-byte `termios` buffer (only `isatty` status is checked).
+
+## Run host boundary tests
+
+```sh
+bash macos/test_macos.sh
+```
+
+This checks shell syntax, confirms `macos/rattle-link-macos.sh` rejects missing images, compiles `macos/test_darwin_host.c` with `clang -arch x86_64 -O2 -Wall -Wextra -Werror`, and runs all syscall, memory, wait/wake, spawn, and directory tests under Rosetta 2.
+
+## Incremental compiler rebuilds
+
+After editing compiler crates (such as `rattle/compiler/backend/runtime/src/darwin.rt`), sync the edited files to `/var/tmp/rattle-work` inside `rattle-linux` and rebuild only the modified crates and their transitive reverse dependents:
+
+```sh
+limactl shell rattle-linux -- nerdctl run --rm --platform linux/amd64 \
+  -v /var/tmp/rattle-work:/work/rattle \
+  -v "$(pwd)/rattle/build:/host-build" \
+  rattle-bootstrap:latest \
+  bash /work/rattle/macos/rebuild_compiler_incremental.sh compiler/backend/runtime
+```
