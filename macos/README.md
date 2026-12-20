@@ -1,6 +1,6 @@
 # macOS setup for `rattle-macos`
 
-This folder holds reproducible setup files for running AnTT natively on Apple Silicon macOS and bootstrapping the x86-64 Linux Rattle compiler in a Lima VM with Rosetta 2.
+This folder holds reproducible setup files for running AnTT natively on Apple Silicon macOS, bootstrapping the x86-64 Linux Rattle compiler in a Lima VM with Rosetta 2, and building, testing, and running native x86-64 Mach-O Rattle binaries under Rosetta 2.
 
 This repository is an unofficial personal fork of [`anthropics/rattle`](https://github.com/anthropics/rattle).
 
@@ -107,7 +107,7 @@ bash macos/rattle-link-macos.sh out/hello.rtimg hello
 ./hello
 ```
 
-`--target x86-64-macos` is supported by `build` (dev and `--baseline`, not `-O3`) and `link` (without `--image`).
+`--target x86-64-macos` is supported by `build` (dev, `--baseline`, and `--incremental`, not `-O3`) and `link` (without `--image`).
 
 `macos/darwin_host.c` supplies the `Starter::Darwin` runtime host table:
 
@@ -116,7 +116,7 @@ bash macos/rattle-link-macos.sh out/hello.rtimg hello
 - Threads (`pthread_create` with page-aligned per-thread `mmap` TLS blocks and stack guards via `spawn_stub` in `rattle/compiler/backend/runtime/src/darwin.rt`).
 - Core filesystem, process, and pipe syscalls including `getdents64` (via `__getdirentries64`), `statx` (including `st_birthtimespec`), `readlink` / `readlinkat` (mapping `/proc/self/exe` to `_NSGetExecutablePath`), `utimensat`, `flock`, `linkat`, `symlinkat`, `fchmodat`, `renameat2` (flags=0), `pipe2`, `dup3`, `fcntl`, `sched_getaffinity`, and `gettid`.
 
-Remaining boundaries out of scope for Stage 3B:
+Current macOS limitations:
 
 - Networking, sockets, `epoll` / `kqueue`, signal delivery, `inotify`, `timerfd`, and xattrs.
 - Direct Mach-O emission, `--image` C FFI on macOS, and `rattle build -O3 --target x86-64-macos`.

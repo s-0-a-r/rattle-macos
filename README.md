@@ -8,7 +8,16 @@
 
 - **Stage 1 (done).** `antt` and `antt-core` build natively on `aarch64-apple-darwin`, and `antt-elab` reads Mach-O `LC_UUID` so the on-disk proof cache works on macOS.
 - **Stage 2 (done).** Self-hosted bootstrapping from Stage 0 through Stage 3 succeeded in a Lima `vz` Linux VM with Rosetta 2 (AVX2 verified). It produced `rattle/build/rattle` (104 MB dev-optimized compiler with prover), which compiled and ran `tests/programs/hello` in 11 seconds. See [`macos/README.md`](macos/README.md).
-- **Stage 3 (planned).** Add x86-64 Mach-O output (running under Rosetta 2) and a `libSystem` OS layer while keeping AnTT contract verification (`requires` and `ensures`).
+- **Stage 3A (done, PR #1).** Added `--target x86-64-macos`, `Starter::Darwin` runtime stubs, and `macos/rattle-link-macos.sh` to run standalone x86-64 Mach-O binaries natively on macOS under Rosetta 2 with no Linux VM at runtime (`macos/darwin_host.c`).
+- **Stage 3B (done, PR #2).** Implemented `pthread`-based `std::thread` spawning with per-thread TLS, core `std::fs`, `std::env`, and `std::io::pipe` syscalls (`getdents64`, `statx`, `readlink`, `utimensat`, `flock`, `pipe2`, `dup3`, `fcntl`, `sched_getaffinity`, `gettid`), and the repeatable host test suite `macos/test_macos.sh`.
+- **Stage 3 DX (PR #3).** Added `--target x86-64-macos` to `rattle build --unproved` (dev, `--baseline`, and `--incremental`, not `-O3`) and the one-command wrapper `macos/rattle-macos-build.sh`.
+
+```sh
+bash macos/rattle-macos-build.sh app.rt ./app
+./app
+```
+
+Current macOS binaries are unproved (`--unproved`) and do not yet support `rattle build -O3 --target x86-64-macos`, `--image` C FFI, networking, `epoll`/`kqueue`, or signal delivery. See [`macos/README.md`](macos/README.md) for setup, tests, and limits.
 
 ---
 
