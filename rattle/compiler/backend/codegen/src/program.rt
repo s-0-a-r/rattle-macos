@@ -199,6 +199,7 @@ fn hosted_fills(objects: &[Object], has_main: bool) -> Result<Fills, BuildError>
 #[derive(Drop)]
 pub struct Program {
     main: Declaration,
+    starter: Starter,
     limits: CompilationConfig,
     config: RuntimeConfig,
     /// What `runtime` makes before `main`.
@@ -212,8 +213,19 @@ pub struct Program {
 impl Program {
     #[never_panics]
     pub fn new(main_crate: &str, limits: CompilationConfig, config: RuntimeConfig) -> Self {
+        Program::new_for(main_crate, Starter::Linux, limits, config)
+    }
+
+    #[never_panics]
+    pub fn new_for(
+        main_crate: &str,
+        starter: Starter,
+        limits: CompilationConfig,
+        config: RuntimeConfig,
+    ) -> Self {
         Program {
             main: declare_main(main_crate),
+            starter,
             limits,
             config,
             fills: Fills::new(),
@@ -237,7 +249,7 @@ impl Program {
         let (main, reserve) = (self.main.clone(), tables::stack_reserve());
         self.runtime = link::share(unproved_runtime(
             main,
-            Starter::Linux,
+            self.starter,
             &Calls::all(),
             &fills,
             self.limits,

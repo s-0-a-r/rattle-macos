@@ -1,6 +1,6 @@
 # macOS setup for `rattle-macos`
 
-This folder holds reproducible setup files for running AnTT natively on Apple Silicon macOS and bootstrapping the x86-64 Linux Rattle compiler in a Lima VM with Rosetta 2.
+This folder holds reproducible setup files for running AnTT natively on Apple Silicon macOS, bootstrapping the x86-64 Linux Rattle compiler in a Lima VM with Rosetta 2, and building, testing, and running native x86-64 Mach-O Rattle binaries under Rosetta 2.
 
 This repository is an unofficial personal fork of [`anthropics/rattle`](https://github.com/anthropics/rattle).
 
@@ -81,7 +81,21 @@ Measured wall-clock times on Apple M5 (32 GiB RAM, 8 vCPUs allocated to `rattle-
 
 ## Build and run native macOS x86-64 binaries
 
-Link standalone Rattle objects for macOS inside `rattle-bootstrap:latest` with `--target x86-64-macos` (which emits a standalone ELF64 `.rtimg` without `--image`), then wrap that image into a Mach-O x86-64 executable on macOS using `macos/rattle-link-macos.sh`. The resulting binary runs natively on Apple Silicon under Rosetta 2 with no Linux VM at runtime.
+Build a standalone Rattle source file directly into a native Mach-O x86-64 executable with one command. The wrapper streams sources into the `rattle-linux` VM, runs `rattle build --unproved --target x86-64-macos` inside `rattle-bootstrap:latest` (lazily caching standard library `.rtg` exports under `build/stage3-built/`), and wraps the resulting `.rtimg` with `macos/rattle-link-macos.sh`. The resulting binary runs natively on Apple Silicon under Rosetta 2 with no Linux VM at runtime.
+
+```sh
+bash macos/rattle-macos-build.sh app.rt ./app
+./app
+```
+
+Common options for `macos/rattle-macos-build.sh`:
+
+- `--src-dir DIR` compiles a multi-file crate rooted inside `DIR`.
+- `--no-std` builds a bare crate without prebuilt standard library crates.
+- `--baseline` selects baseline code generation instead of dev mode.
+- `--crate-name NAME` overrides the crate name derived from `<root.rt>`.
+
+To invoke `rattle build` or `rattle link` directly inside `rattle-bootstrap:latest`:
 
 ```sh
 limactl shell rattle-linux -- nerdctl run --rm --platform linux/amd64 \
@@ -93,6 +107,8 @@ bash macos/rattle-link-macos.sh out/hello.rtimg hello
 ./hello
 ```
 
+`--target x86-64-macos` is supported by `build` (dev, `--baseline`, and `--incremental`, not `-O3`) and `link` (without `--image`).
+
 `macos/darwin_host.c` supplies the `Starter::Darwin` runtime host table:
 
 - Memory management (`mmap`, `munmap`, and grow-only `remap_pages`).
@@ -100,10 +116,10 @@ bash macos/rattle-link-macos.sh out/hello.rtimg hello
 - Threads (`pthread_create` with page-aligned per-thread `mmap` TLS blocks and stack guards via `spawn_stub` in `rattle/compiler/backend/runtime/src/darwin.rt`).
 - Core filesystem, process, and pipe syscalls including `getdents64` (via `__getdirentries64`), `statx` (including `st_birthtimespec`), `readlink` / `readlinkat` (mapping `/proc/self/exe` to `_NSGetExecutablePath`), `utimensat`, `flock`, `linkat`, `symlinkat`, `fchmodat`, `renameat2` (flags=0), `pipe2`, `dup3`, `fcntl`, `sched_getaffinity`, and `gettid`.
 
-Remaining boundaries out of scope for Stage 3B:
+Current macOS limitations:
 
 - Networking, sockets, `epoll` / `kqueue`, signal delivery, `inotify`, `timerfd`, and xattrs.
-- Direct Mach-O emission, `--image` C FFI on macOS, and `rattle build --target x86-64-macos`.
+- Direct Mach-O emission, `--image` C FFI on macOS, and `rattle build -O3 --target x86-64-macos`.
 - `ioctl(TCGETS)` zeroes the 36-byte `termios` buffer (only `isatty` status is checked).
 
 ## Run host boundary tests
@@ -112,7 +128,7 @@ Remaining boundaries out of scope for Stage 3B:
 bash macos/test_macos.sh
 ```
 
-This checks shell syntax, confirms `macos/rattle-link-macos.sh` rejects missing images, compiles `macos/test_darwin_host.c` with `clang -arch x86_64 -O2 -Wall -Wextra -Werror`, and runs all syscall, memory, wait/wake, spawn, and directory tests under Rosetta 2.
+This checks shell syntax across all `macos/*.sh` scripts, confirms `macos/rattle-link-macos.sh` rejects missing images, verifies `macos/rattle-macos-build.sh` CLI and path validation offline, compiles `macos/test_darwin_host.c` with `clang -arch x86_64 -O2 -Wall -Wextra -Werror`, and runs all syscall, memory, wait/wake, spawn, and directory tests under Rosetta 2.
 
 ## Incremental compiler rebuilds
 
