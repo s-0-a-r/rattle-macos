@@ -20,7 +20,7 @@ bash macos/rattle-macos-build.sh app.rt ./app
 ./app
 ```
 
-Current macOS binaries are unproved (`--unproved`) and do not yet support `rattle build -O3 --target x86-64-macos`, `--image` C FFI, networking, `epoll`/`kqueue`, or signal delivery. Proving steps (`contracts`, `theorem`, `typing`, `verdict`) still run in the Lima Linux VM. See [`macos/README.md`](macos/README.md) for setup, tests, and limits.
+Current macOS binaries are unproved (`--unproved`) and do not yet support `rattle build -O3 --target x86-64-macos`, `--image` C FFI, networking, `epoll`/`kqueue`, or signal delivery. Proving steps (`logic`, `contracts`, `theorem`, `typing`, `verdict`) still run in the Lima Linux VM. See [`macos/README.md`](macos/README.md) for setup, tests, and limits.
 
 ---
 

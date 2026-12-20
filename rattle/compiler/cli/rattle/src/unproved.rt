@@ -1,5 +1,6 @@
-// Copyright 2026 s0ar
+// Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-20
 
 #![targets("x86_64-linux")]
 #![total(derives)]

@@ -137,7 +137,7 @@ After that, `macos/rattle-macos-build.sh` and `macos/examples/rtgrep/build_macos
 - `--compiler PATH` selects a custom local compiler binary (implies `--local`).
 - `--std-dir PATH` selects a custom prebuilt stdlib directory (default: `<compiler-dir>/std`).
 
-The local compiler omits AnTT (`contracts`, `theorem`, `typing`, and `verdict` return an explicit error). Run proofs through `macos/examples/rtgrep/prove.sh` or the Linux VM.
+The local compiler omits AnTT (`logic`, `contracts`, `theorem`, `typing`, and `verdict` return an explicit error). Run proofs through `macos/examples/rtgrep/prove.sh` or the Linux VM.
 
 ## Run host boundary tests
 

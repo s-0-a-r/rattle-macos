@@ -43,11 +43,13 @@ while [ "$#" -gt 0 ]; do
       ;;
     --vm)
       [ "$#" -ge 2 ] || { echo "error: --vm needs a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --vm cannot be empty" >&2; exit 2; }
       VM="$2"
       shift 2
       ;;
     --work-dir)
       [ "$#" -ge 2 ] || { echo "error: --work-dir needs a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --work-dir cannot be empty" >&2; exit 2; }
       WORK_DIR="$2"
       shift 2
       ;;
@@ -103,7 +105,11 @@ limactl shell "$VM" -- nerdctl run --rm --platform linux/amd64 \
     OUT="/job/out"
     mkdir -p "$OUT/std" "$BUILT"
 
-    LIB_NAMES="core,os,access,heap,global,alloc,std"
+    LIB_NAMES=""
+    for c in $(crates library/std); do
+      n="$(name "$c")"
+      if [ -z "$LIB_NAMES" ]; then LIB_NAMES="$n"; else LIB_NAMES="$LIB_NAMES,$n"; fi
+    done
     DIRECT_DEPS=()
     declare -A seen_direct=()
     for d in $(dependencies compiler/cli/rattle); do
@@ -227,7 +233,10 @@ cp -p "$HOST_TMP/rattle" "$STAGE_DIR/rattle"
 if [ -d "$OUT_DIR/std" ]; then
   mv "$OUT_DIR/std" "$STAGE_DIR/std.old"
 fi
-mv "$STAGE_DIR/std" "$OUT_DIR/std"
+if ! mv "$STAGE_DIR/std" "$OUT_DIR/std"; then
+  [ -d "$STAGE_DIR/std.old" ] && mv "$STAGE_DIR/std.old" "$OUT_DIR/std"
+  exit 1
+fi
 mv -f "$STAGE_DIR/rattle" "$OUT_DIR/rattle"
 
 STD_COUNT="$(wc -l < "$OUT_DIR/std/manifest.tsv" | tr -d ' ')"

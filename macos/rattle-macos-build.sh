@@ -101,12 +101,14 @@ while [ "$#" -gt 0 ]; do
       ;;
     --vm)
       [ "$#" -ge 2 ] || { echo "error: --vm needs a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --vm cannot be empty" >&2; exit 2; }
       VM="$2"
       EXPLICIT_VM_OPTS=1
       shift 2
       ;;
     --work-dir)
       [ "$#" -ge 2 ] || { echo "error: --work-dir needs a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --work-dir cannot be empty" >&2; exit 2; }
       WORK_DIR="$2"
       EXPLICIT_VM_OPTS=1
       shift 2
@@ -137,9 +139,12 @@ if [ "$EXPLICIT_VM" -eq 1 ] && { [ "$HAS_COMPILER" -eq 1 ] || [ "$HAS_STD_DIR" -
   echo "error: --compiler and --std-dir cannot be used with --use-vm" >&2
   exit 2
 fi
-if [ "$EXPLICIT_LOCAL" -eq 1 ] && [ "$EXPLICIT_VM_OPTS" -eq 1 ]; then
-  echo "error: --vm and --work-dir cannot be used with --local" >&2
+if { [ "$EXPLICIT_LOCAL" -eq 1 ] || [ "$HAS_COMPILER" -eq 1 ] || [ "$HAS_STD_DIR" -eq 1 ]; } && [ "$EXPLICIT_VM_OPTS" -eq 1 ]; then
+  echo "error: --vm and --work-dir cannot be used with --local, --compiler, or --std-dir" >&2
   exit 2
+fi
+if [ "$HAS_COMPILER" -eq 1 ] && [[ "$COMPILER" != */* ]]; then
+  COMPILER="./$COMPILER"
 fi
 if [ "$HAS_COMPILER" -eq 1 ] && [ "$HAS_STD_DIR" -eq 0 ]; then
   STD_DIR="$(dirname -- "$COMPILER")/std"
@@ -149,7 +154,7 @@ if [ "$MODE" = "auto" ]; then
     MODE="local"
   elif [ "$EXPLICIT_VM_OPTS" -eq 1 ]; then
     MODE="vm"
-  elif [ -x "$COMPILER" ] && { [ "$USE_STD" -eq 0 ] || [ -f "$STD_DIR/manifest.tsv" ]; }; then
+  elif [ -f "$COMPILER" ] && [ -x "$COMPILER" ] && { [ "$USE_STD" -eq 0 ] || [ -f "$STD_DIR/manifest.tsv" ]; }; then
     MODE="local"
   else
     MODE="vm"
@@ -225,7 +230,7 @@ if [[ "$ROOT_REL" == *,* ]]; then
 fi
 
 if [ "$MODE" = "local" ]; then
-  if [ ! -x "$COMPILER" ]; then
+  if [ ! -f "$COMPILER" ] || [ ! -x "$COMPILER" ]; then
     echo "error: local macOS compiler not found or not executable: $COMPILER (run bash macos/build_macos_compiler.sh)" >&2
     exit 1
   fi
@@ -265,6 +270,10 @@ if [ "$MODE" = "local" ]; then
       fi
       if [ -z "$LIB_NAMES" ]; then LIB_NAMES="$n"; else LIB_NAMES="$LIB_NAMES,$n"; fi
     done < "$STD_DIR/manifest.tsv"
+    if [ -z "$LIB_NAMES" ]; then
+      echo "error: stdlib manifest is empty: $STD_DIR/manifest.tsv" >&2
+      exit 1
+    fi
     LIB_ARGS+=(--library-crates "$LIB_NAMES")
     BUILD_ARGS+=("$CRATE_NAME=$ROOT_ABS,core,std")
   else
