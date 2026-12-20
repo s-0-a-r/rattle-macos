@@ -119,7 +119,7 @@ bash macos/rattle-link-macos.sh out/hello.rtimg hello
 Remaining boundaries out of scope for Stage 3B:
 
 - Networking, sockets, `epoll` / `kqueue`, signal delivery, `inotify`, `timerfd`, and xattrs.
-- Direct Mach-O emission, `--image` C FFI on macOS, and `rattle build --target x86-64-macos`.
+- Direct Mach-O emission, `--image` C FFI on macOS, and `rattle build -O3 --target x86-64-macos`.
 - `ioctl(TCGETS)` zeroes the 36-byte `termios` buffer (only `isatty` status is checked).
 
 ## Run host boundary tests
@@ -128,7 +128,7 @@ Remaining boundaries out of scope for Stage 3B:
 bash macos/test_macos.sh
 ```
 
-This checks shell syntax, confirms `macos/rattle-link-macos.sh` rejects missing images, compiles `macos/test_darwin_host.c` with `clang -arch x86_64 -O2 -Wall -Wextra -Werror`, and runs all syscall, memory, wait/wake, spawn, and directory tests under Rosetta 2.
+This checks shell syntax across all `macos/*.sh` scripts, confirms `macos/rattle-link-macos.sh` rejects missing images, verifies `macos/rattle-macos-build.sh` CLI and path validation offline, compiles `macos/test_darwin_host.c` with `clang -arch x86_64 -O2 -Wall -Wextra -Werror`, and runs all syscall, memory, wait/wake, spawn, and directory tests under Rosetta 2.
 
 ## Incremental compiler rebuilds
 

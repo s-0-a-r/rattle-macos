@@ -24,6 +24,7 @@ EOF
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CRATE_NAME=""
 SRC_DIR=""
+HAS_SRC_DIR=0
 USE_STD=1
 LEVEL_FLAG=""
 VM="rattle-linux"
@@ -43,7 +44,9 @@ while [ "$#" -gt 0 ]; do
       ;;
     --src-dir)
       [ "$#" -ge 2 ] || { echo "error: --src-dir needs a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --src-dir cannot be empty" >&2; exit 2; }
       SRC_DIR="$2"
+      HAS_SRC_DIR=1
       shift 2
       ;;
     --no-std)
@@ -95,14 +98,19 @@ if [ ! -f "$ROOT_FILE" ]; then
   exit 1
 fi
 
-OUTPUT_DIR="$(dirname "$OUTPUT")"
+OUTPUT_DIR="$(dirname -- "$OUTPUT")"
 if [ ! -d "$OUTPUT_DIR" ]; then
   echo "error: output directory not found: $OUTPUT_DIR" >&2
   exit 1
 fi
 
+if [[ "$WORK_DIR" != /* || "$WORK_DIR" == *:* ]]; then
+  echo "error: --work-dir must be an absolute path without ':'" >&2
+  exit 2
+fi
+
 if [ -z "$CRATE_NAME" ]; then
-  CRATE_NAME="$(basename "$ROOT_FILE" .rt)"
+  CRATE_NAME="$(basename -- "$ROOT_FILE" .rt)"
 fi
 
 if [[ ! "$CRATE_NAME" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
@@ -116,7 +124,7 @@ case "$CRATE_NAME" in
     ;;
 esac
 
-if [ -n "$SRC_DIR" ]; then
+if [ "$HAS_SRC_DIR" -eq 1 ]; then
   if [ ! -d "$SRC_DIR" ]; then
     echo "error: source directory not found: $SRC_DIR" >&2
     exit 1
@@ -137,26 +145,31 @@ print(rel)
     exit 2
   }
 else
-  ROOT_REL="$(basename "$ROOT_FILE")"
+  ROOT_REL="$(basename -- "$ROOT_FILE")"
+fi
+
+if [[ "$ROOT_REL" == *,* ]]; then
+  echo "error: source path cannot contain ',': $ROOT_REL" >&2
+  exit 2
 fi
 
 HOST_TMP="$(mktemp -d)"
 VM_TMP=""
 cleanup() {
   rm -rf "$HOST_TMP"
-  if [ -n "$VM_TMP" ]; then
+  if [[ "$VM_TMP" == /tmp/rattle-macos-build.* ]]; then
     limactl shell "$VM" -- rm -rf "$VM_TMP" >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
 
 VM_TMP="$(limactl shell "$VM" -- mktemp -d /tmp/rattle-macos-build.XXXXXX)"
-limactl shell "$VM" -- mkdir -p "$VM_TMP/src/$(dirname "$ROOT_REL")"
+limactl shell "$VM" -- mkdir -p "$VM_TMP/src/$(dirname -- "$ROOT_REL")"
 
-if [ -n "$SRC_DIR" ]; then
+if [ "$HAS_SRC_DIR" -eq 1 ]; then
   COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$SRC_DIR" . | limactl shell "$VM" -- tar -xf - -C "$VM_TMP/src"
 else
-  cat "$ROOT_FILE" | limactl shell "$VM" -- tee "$VM_TMP/src/$ROOT_REL" >/dev/null
+  cat -- "$ROOT_FILE" | limactl shell "$VM" -- tee "$VM_TMP/src/$ROOT_REL" >/dev/null
 fi
 
 limactl shell "$VM" -- nerdctl run --rm --platform linux/amd64 \
@@ -179,17 +192,28 @@ limactl shell "$VM" -- nerdctl run --rm --platform linux/amd64 \
     BUILD_ARGS=()
     LIB_ARGS=()
     if [ "$USE_STD" = "1" ]; then
+      link_if_needed() {
+        local target="$1" link="$2"
+        if [ "$(readlink "$link" 2>/dev/null || true)" != "$target" ]; then
+          ln -sfn "$target" "$link"
+        fi
+      }
       mkdir -p "$BUILT"
       LIB_NAMES=""
       for c in $(crates library/std); do
         n="$(name "$c")"
-        ln -sfn "../stage3/$n.interface" "$BUILT/$n.rti"
-        ln -sfn "../stage3/$n.codegen-interface" "$BUILT/$n.rtc"
-        ln -sfn "../stage3/$n.object" "$BUILT/$n.rts"
-        ln -sfn "../stage3/$n.object" "$BUILT/$n.rto"
-        if [ ! -f "$BUILT/$n.rtg" ] || [ "$S/$n.bodies" -nt "$BUILT/$n.rtg" ]; then
-          "$R" export --crate-name "$n" --output "$BUILT/$n.rtg.tmp.$$" "$S/$n.bodies"
-          mv -f "$BUILT/$n.rtg.tmp.$$" "$BUILT/$n.rtg"
+        link_if_needed "../stage3/$n.interface" "$BUILT/$n.rti"
+        link_if_needed "../stage3/$n.codegen-interface" "$BUILT/$n.rtc"
+        link_if_needed "../stage3/$n.object" "$BUILT/$n.rts"
+        link_if_needed "../stage3/$n.object" "$BUILT/$n.rto"
+        if [ "$LEVEL_FLAG" != "--baseline" ]; then
+          if [ ! -f "$BUILT/$n.rtg" ] || [ "$S/$n.bodies" -nt "$BUILT/$n.rtg" ] || [ "$R" -nt "$BUILT/$n.rtg" ]; then
+            tmp_rtg="$(mktemp "$BUILT/$n.rtg.tmp.XXXXXX")"
+            trap '\''rm -f "$tmp_rtg"'\'' EXIT
+            "$R" export --crate-name "$n" --output "$tmp_rtg" "$S/$n.bodies"
+            mv -f "$tmp_rtg" "$BUILT/$n.rtg"
+            trap - EXIT
+          fi
         fi
         declare -A seen_dep=()
         deps=""

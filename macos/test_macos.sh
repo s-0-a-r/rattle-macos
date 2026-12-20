@@ -29,12 +29,44 @@ if bash "$SCRIPT_DIR/rattle-macos-build.sh" --bogus "$TMP_DIR/missing.rt" "$TMP_
 fi
 
 touch "$TMP_DIR/valid.rt"
-for bad_name in 123bad crate; do
+for bad_name in 123bad _ crate self Self super extern; do
   if bash "$SCRIPT_DIR/rattle-macos-build.sh" --crate-name "$bad_name" "$TMP_DIR/valid.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
     echo "error: expected rattle-macos-build.sh to reject crate name $bad_name" >&2
     exit 1
   fi
 done
+
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" --src-dir "" "$TMP_DIR/valid.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject empty --src-dir" >&2
+  exit 1
+fi
+
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" "$TMP_DIR/valid.rt" "$TMP_DIR/no-such-dir/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject missing output directory" >&2
+  exit 1
+fi
+
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" --work-dir "relative/path" "$TMP_DIR/valid.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject relative --work-dir" >&2
+  exit 1
+fi
+
+touch "$TMP_DIR/a,b.rt"
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" --crate-name comma_test "$TMP_DIR/a,b.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject comma in source path" >&2
+  exit 1
+fi
+
+mkdir -p "$TMP_DIR/src"
+ln -s "$TMP_DIR/valid.rt" "$TMP_DIR/src/escape.rt"
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" --src-dir "$TMP_DIR/src" "$TMP_DIR/valid.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject root outside --src-dir" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" --src-dir "$TMP_DIR/src" "$TMP_DIR/src/escape.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject symlink escaping --src-dir" >&2
+  exit 1
+fi
 
 clang -arch x86_64 -O2 -Wall -Wextra -Werror \
   -I"$SCRIPT_DIR" \
