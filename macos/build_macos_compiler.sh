@@ -182,7 +182,11 @@ limactl shell "$VM" -- nerdctl run --rm --platform linux/amd64 \
         --library-crates "$LIB_NAMES" --crate-name rattle \
         --output "$OUT/rattle-macos.rtimg" "${ALL_OBJECTS[@]}"
 
-      if [ "$NEED_CALL_TABLE" = "1" ] && [ -d "$PWD/build/call-table/src" ]; then
+      if [ "$NEED_CALL_TABLE" = "1" ]; then
+        if [ ! -d "$PWD/build/call-table/src" ]; then
+          echo "error: missing VM call table: $PWD/build/call-table/src" >&2
+          exit 1
+        fi
         mkdir -p "$OUT/call-table"
         cp -a "$PWD/build/call-table/." "$OUT/call-table/"
       fi
@@ -308,6 +312,7 @@ if [ "$WITH_PROVER" -eq 1 ]; then
     mkdir -p "$HOST_TMP/call-table"
     limactl shell "$VM" -- tar -cf - -C "$VM_TMP/out/call-table" . | tar -xf - -C "$HOST_TMP/call-table"
     mkdir -p "$REPO_ROOT/rattle/build"
+    rm -rf "$REPO_ROOT/rattle/build/call-table"
     mv "$HOST_TMP/call-table" "$REPO_ROOT/rattle/build/call-table"
   fi
 
@@ -336,6 +341,8 @@ overflow-checks = true
 package.antt-appendvec.debug-assertions = true
 EOF
 
+  REPO_ROOT_TOML="${REPO_ROOT//\\/\\\\}"
+  REPO_ROOT_TOML="${REPO_ROOT_TOML//\"/\\\"}"
   cat > "$IMAGE_WS/facade-pkg/Cargo.toml" <<EOF
 [package]
 name = "antt-facade"
@@ -345,12 +352,12 @@ edition = "2024"
 path = "../facade/src/lib.rs"
 
 [dependencies]
-antt-elab = { path = "$REPO_ROOT/antt/crates/antt-elab" }
-antt-meter = { path = "$REPO_ROOT/antt/crates/antt-meter" }
-antt-native = { path = "$REPO_ROOT/antt/crates/antt-native" }
-antt-process-sys = { path = "$REPO_ROOT/antt/crates/antt-process-sys" }
-antt-terms = { path = "$REPO_ROOT/antt/crates/antt-terms" }
-antt-text = { path = "$REPO_ROOT/antt/crates/antt-text" }
+antt-elab = { path = "$REPO_ROOT_TOML/antt/crates/antt-elab" }
+antt-meter = { path = "$REPO_ROOT_TOML/antt/crates/antt-meter" }
+antt-native = { path = "$REPO_ROOT_TOML/antt/crates/antt-native" }
+antt-process-sys = { path = "$REPO_ROOT_TOML/antt/crates/antt-process-sys" }
+antt-terms = { path = "$REPO_ROOT_TOML/antt/crates/antt-terms" }
+antt-text = { path = "$REPO_ROOT_TOML/antt/crates/antt-text" }
 EOF
 
   cat > "$IMAGE_WS/lib.rs" <<'EOF'
@@ -393,11 +400,15 @@ STAGE_DIR="$(mktemp -d "$OUT_DIR/.stage.XXXXXX")"
 cp -a "$HOST_TMP/std" "$STAGE_DIR/std"
 cp -p "$HOST_TMP/rattle" "$STAGE_DIR/rattle"
 
+if [ "$WITH_PROVER" -eq 0 ] && [ -f "$OUT_DIR/has_prover" ]; then
+  mv "$OUT_DIR/has_prover" "$STAGE_DIR/has_prover.old"
+fi
 if [ -d "$OUT_DIR/std" ]; then
   mv "$OUT_DIR/std" "$STAGE_DIR/std.old"
 fi
 if ! mv "$STAGE_DIR/std" "$OUT_DIR/std"; then
   [ -d "$STAGE_DIR/std.old" ] && mv "$STAGE_DIR/std.old" "$OUT_DIR/std"
+  [ -f "$STAGE_DIR/has_prover.old" ] && mv "$STAGE_DIR/has_prover.old" "$OUT_DIR/has_prover"
   exit 1
 fi
 if ! mv -f "$STAGE_DIR/rattle" "$OUT_DIR/rattle"; then
@@ -405,13 +416,13 @@ if ! mv -f "$STAGE_DIR/rattle" "$OUT_DIR/rattle"; then
     rm -rf "$OUT_DIR/std"
     mv "$STAGE_DIR/std.old" "$OUT_DIR/std"
   fi
+  [ -f "$STAGE_DIR/has_prover.old" ] && mv "$STAGE_DIR/has_prover.old" "$OUT_DIR/has_prover"
   exit 1
 fi
 if [ "$WITH_PROVER" -eq 1 ]; then
   : > "$OUT_DIR/has_prover"
   LABEL="prover-enabled"
 else
-  rm -f "$OUT_DIR/has_prover"
   LABEL="prover-free"
 fi
 

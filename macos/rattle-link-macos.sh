@@ -64,6 +64,9 @@ if [ -n "$SHIMS" ]; then
     echo "error: shims file not found: $SHIMS" >&2
     exit 1
   fi
+  if [[ "$SHIMS" == -* ]]; then
+    SHIMS="./$SHIMS"
+  fi
   CLANG_ARGS+=(-DRATTLE_DARWIN_HAS_SHIMS "$SHIMS")
 fi
 CLANG_ARGS+=("$SCRIPT_DIR/darwin_host.c")

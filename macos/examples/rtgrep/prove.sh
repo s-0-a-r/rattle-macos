@@ -139,7 +139,7 @@ if [ "$MODE" = "local" ]; then
     exit 1
   fi
 
-  CACHE="$REPO_ROOT/rattle/build/macos/prover-cache"
+  CACHE="$(dirname -- "$COMPILER")/prover-cache"
   mkdir -p "$CACHE"
   OUT="$(mktemp -d)"
   STAGE="$(mktemp -d "$CACHE/.stage.XXXXXX")"
@@ -184,6 +184,12 @@ for block in blocks[1:]:
 if not entries:
     sys.stderr.write("error: parsed zero logic libraries from bazel/BUILD.bazel\n")
     sys.exit(1)
+
+for folder, lib in entries:
+    src_dir = os.path.join(rattle_dir, folder, "src")
+    if not os.path.isdir(src_dir):
+        sys.stderr.write(f"error: missing logic library directory for {lib}: {src_dir}\n")
+        sys.exit(1)
 
 def list_rel_files(root, suffix, match_rel=None):
     found = []
