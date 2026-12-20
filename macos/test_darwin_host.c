@@ -163,6 +163,23 @@ static void test_spawn(void) {
     assert(probe.saw_aligned_tls == 1u);
     assert(probe.saw_zero_tls == 1u);
     assert(probe.saw_valid_stack == 1u);
+
+    SpawnProbe default_probe = {
+        .expected_desc = dummy_desc,
+        .done = 0,
+        .saw_zero_tls = 0,
+        .saw_aligned_tls = 0,
+        .saw_valid_stack = 0,
+        .saw_desc_match = 0,
+    };
+    assert(host_spawn(dummy_desc, &default_probe, 0, 4096, mock_trampoline) == 1);
+    while (atomic_load_explicit(&default_probe.done, memory_order_acquire) == 0u) {
+        host_wait((const uint32_t *)&default_probe.done, 0u, 1u, 100ull * 1000ull * 1000ull);
+    }
+    assert(default_probe.saw_desc_match == 1u);
+    assert(default_probe.saw_aligned_tls == 1u);
+    assert(default_probe.saw_zero_tls == 1u);
+    assert(default_probe.saw_valid_stack == 1u);
 }
 
 static void test_syscalls(void) {
@@ -174,6 +191,10 @@ static void test_syscalls(void) {
     assert(host_syscall((uint64_t)fds[0], LINUX_F_SETFD, 2, 0, 0, 0, 72) == -22);
     int duped = (int)host_syscall((uint64_t)fds[0], LINUX_F_DUPFD, 0, 0, 0, 0, 72);
     assert(duped >= 0);
+    int dup_cloexec = (int)host_syscall((uint64_t)fds[0], LINUX_F_DUPFD_CLOEXEC, 0, 0, 0, 0, 72);
+    assert(dup_cloexec >= 0);
+    assert(host_syscall((uint64_t)dup_cloexec, LINUX_F_GETFD, 0, 0, 0, 0, 72) == FD_CLOEXEC);
+    close(dup_cloexec);
     assert(host_syscall((uint64_t)fds[0], (uint64_t)fds[0], 0, 0, 0, 0, 292) == -22);
     assert(host_syscall((uint64_t)fds[0], (uint64_t)duped, 0x100, 0, 0, 0, 292) == -22);
     assert(host_syscall((uint64_t)fds[0], (uint64_t)duped, LINUX_O_CLOEXEC, 0, 0, 0, 292) == duped);
@@ -211,10 +232,15 @@ static void test_syscalls(void) {
     assert(host_syscall(0, 0, 0, 0, 0, 0, 186) > 0);
 
     char exe[PATH_MAX];
+    assert(host_syscall((uint64_t)(uintptr_t)"/proc/self/exe", (uint64_t)(uintptr_t)exe, 0, 0, 0, 0, 89) == -22);
     int64_t elen = host_syscall((uint64_t)(uintptr_t)"/proc/self/exe", (uint64_t)(uintptr_t)exe, sizeof(exe) - 1, 0, 0, 0, 89);
     assert(elen > 0);
     exe[elen] = '\0';
     assert(access(exe, X_OK) == 0);
+
+    char exe2[PATH_MAX];
+    int64_t elen2 = host_syscall((uint64_t)LINUX_AT_FDCWD, (uint64_t)(uintptr_t)"/proc/self/exe", (uint64_t)(uintptr_t)exe2, sizeof(exe2) - 1, 0, 0, 267);
+    assert(elen2 == elen && memcmp(exe, exe2, (size_t)elen) == 0);
 }
 
 static void test_fs_and_getdents64(void) {
@@ -234,7 +260,10 @@ static void test_fs_and_getdents64(void) {
     assert(host_syscall((uint64_t)fd, LOCK_EX, 0, 0, 0, 0, 73) == 0);
     assert(host_syscall((uint64_t)fd, LOCK_UN, 0, 0, 0, 0, 73) == 0);
     assert(host_syscall((uint64_t)fd, 0600, 0, 0, 0, 0, 91) == 0);
-    assert(host_syscall((uint64_t)LINUX_AT_FDCWD, (uint64_t)(uintptr_t)file_a, 0640, 0, 0, 0, 268) == 0);
+    assert(host_syscall((uint64_t)LINUX_AT_FDCWD, (uint64_t)(uintptr_t)file_a, 0640, strlen(file_a) + 1, 0, 0, 268) == 0);
+    struct stat mode_st;
+    assert(stat(file_a, &mode_st) == 0 && (mode_st.st_mode & 0777) == 0640);
+    assert(host_syscall((uint64_t)LINUX_AT_FDCWD, (uint64_t)(uintptr_t)file_a, R_OK | W_OK, strlen(file_a) + 1, 0, 0, 269) == 0);
 
     uint8_t statx[256];
     assert(host_syscall((uint64_t)fd, (uint64_t)(uintptr_t)"", LINUX_AT_EMPTY_PATH, 0xfff, (uint64_t)(uintptr_t)statx, 0, 332) == 0);
@@ -262,6 +291,10 @@ static void test_fs_and_getdents64(void) {
 
     assert(host_syscall((uint64_t)LINUX_AT_FDCWD, (uint64_t)(uintptr_t)file_a, (uint64_t)LINUX_AT_FDCWD, (uint64_t)(uintptr_t)link_a, 0, 0, 265) == 0);
     assert(host_syscall((uint64_t)(uintptr_t)file_a, (uint64_t)(uintptr_t)sym_a, 0, 0, 0, 0, 88) == 0);
+    char sym_at[128];
+    snprintf(sym_at, sizeof(sym_at), "%s/symat.txt", dir);
+    assert(host_syscall((uint64_t)(uintptr_t)file_a, (uint64_t)LINUX_AT_FDCWD, (uint64_t)(uintptr_t)sym_at, 0, 0, 0, 266) == 0);
+    unlink(sym_at);
 
     char rbuf[PATH_MAX];
     int64_t rlen = host_syscall((uint64_t)(uintptr_t)sym_a, (uint64_t)(uintptr_t)rbuf, sizeof(rbuf) - 1, 0, 0, 0, 89);
@@ -291,6 +324,8 @@ static void test_fs_and_getdents64(void) {
 
     int dfd = open(dir, O_RDONLY | O_DIRECTORY);
     assert(dfd >= 0);
+    uint8_t tiny[8];
+    assert(host_syscall((uint64_t)dfd, (uint64_t)(uintptr_t)tiny, sizeof(tiny), 0, 0, 0, 217) == -22);
     uint8_t dbuf[512];
     int total = 0;
     int batches = 0;

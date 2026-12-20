@@ -81,11 +81,15 @@ Measured wall-clock times on Apple M5 (32 GiB RAM, 8 vCPUs allocated to `rattle-
 
 ## Build and run native macOS x86-64 binaries
 
-Link any standalone Rattle crate for macOS with `--target x86-64-macos` (which emits a standalone ELF64 `.rtimg` without `--image`), then wrap it into a Mach-O x86-64 executable using `macos/rattle-link-macos.sh`. The resulting binary runs natively on Apple Silicon under Rosetta 2 with no Linux VM at runtime.
+Link standalone Rattle objects for macOS inside `rattle-bootstrap:latest` with `--target x86-64-macos` (which emits a standalone ELF64 `.rtimg` without `--image`), then wrap that image into a Mach-O x86-64 executable on macOS using `macos/rattle-link-macos.sh`. The resulting binary runs natively on Apple Silicon under Rosetta 2 with no Linux VM at runtime.
 
 ```sh
-./rattle/build/stage3/rattle link --unproved --target x86-64-macos --crate-name hello --output hello.rtimg ...
-bash macos/rattle-link-macos.sh hello.rtimg hello
+limactl shell rattle-linux -- nerdctl run --rm --platform linux/amd64 \
+  -v /var/tmp/rattle-work:/work/rattle \
+  -v "$(pwd)/out:/host-out" \
+  rattle-bootstrap:latest \
+  /work/rattle/rattle/build/stage3/rattle link --unproved --target x86-64-macos --crate-name hello --output /host-out/hello.rtimg ...
+bash macos/rattle-link-macos.sh out/hello.rtimg hello
 ./hello
 ```
 

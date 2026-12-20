@@ -316,7 +316,10 @@ static void translate_linux_timespecs(const uint8_t *src, struct timespec dst[2]
 }
 
 static int64_t host_readlink_exe(char *buf, size_t bufsiz) {
-    if (buf == NULL && bufsiz > 0) {
+    if (bufsiz == 0) {
+        return -22;
+    }
+    if (buf == NULL) {
         return -14;
     }
     char stack_path[PATH_MAX];
@@ -396,7 +399,7 @@ static int64_t host_getdents64(int fd, uint8_t *out, size_t out_cap) {
                     if (used == 0) {
                         return -22;
                     }
-                    if (have_seekoff) {
+                    if (have_seekoff && last_seekoff != 0) {
                         lseek(fd, last_seekoff, SEEK_SET);
                     }
                     return (int64_t)used;
@@ -738,17 +741,13 @@ static int64_t host_syscall(
             (const char *)(uintptr_t)a2,
             (char *)(uintptr_t)a3,
             (size_t)a4));
-    case 268: {
-        if (((uint32_t)a4 & ~(uint32_t)LINUX_AT_SYMLINK_NOFOLLOW) != 0u) return -22;
-        int flags = ((uint32_t)a4 & (uint32_t)LINUX_AT_SYMLINK_NOFOLLOW) ? AT_SYMLINK_NOFOLLOW : 0;
+    case 268:
         return wrap_result((int64_t)fchmodat(
             linux_to_darwin_dirfd((int)a1),
             (const char *)(uintptr_t)a2,
             (mode_t)a3,
-            flags));
-    }
+            0));
     case 269:
-        if ((uint32_t)a4 != 0u) return -22;
         return wrap_result((int64_t)faccessat(
             linux_to_darwin_dirfd((int)a1),
             (const char *)(uintptr_t)a2,
