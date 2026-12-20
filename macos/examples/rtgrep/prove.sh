@@ -122,18 +122,16 @@ limactl shell "$VM" -- nerdctl run --rm --platform linux/amd64 \
     if [ ! -d "$CACHE/core.logic" ] || [ "$R" -nt "$CACHE/core.logic" ] || [ "$CACHE/logic.hashes" -nt "$CACHE/core.logic" ]; then
       echo "Checking AnTT logic libraries (cached under build/prover-cache/core.logic)..."
       "$R" logic --crate-name core --library-crates core --threads 8 --output "$STAGE/core.logic" "${LOGIC_ARGS[@]}"
-      rm -rf "$CACHE/core.logic.old"
       if [ -d "$CACHE/core.logic" ]; then
-        mv "$CACHE/core.logic" "$CACHE/core.logic.old"
+        mv "$CACHE/core.logic" "$STAGE/core.logic.old"
       fi
       mv "$STAGE/core.logic" "$CACHE/core.logic"
-      rm -rf "$CACHE/core.logic.old"
     fi
 
     NEED_CORE_CONTRACTS=0
-    if [ ! -f "$CACHE/core.contracts" ] || [ ! -f "$CACHE/core.contracts.below" ] || [ ! -f "$CACHE/core.contracts.layouts" ] || [ "$R" -nt "$CACHE/core.contracts" ] || [ "$CACHE/logic.hashes" -nt "$CACHE/core.contracts" ] || [ "$CACHE/core.logic" -nt "$CACHE/core.contracts" ] || [ library/core/src/lib.rt -nt "$CACHE/core.contracts" ]; then
+    if [ ! -f "$CACHE/core.contracts" ] || [ ! -f "$CACHE/core.contracts.below" ] || [ ! -f "$CACHE/core.contracts.layouts" ] || [ "$R" -nt "$CACHE/core.contracts" ] || [ "$CACHE/logic.hashes" -nt "$CACHE/core.contracts" ] || [ "$CACHE/core.logic" -nt "$CACHE/core.contracts" ]; then
       NEED_CORE_CONTRACTS=1
-    elif [ -n "$(find -L library/core/specs -name "*.antt" -newer "$CACHE/core.contracts" -print -quit)" ] || [ -n "$(find -L library/core/proofs -path "*/proofs/Impls*.antt" -newer "$CACHE/core.contracts" -print -quit)" ]; then
+    elif [ -n "$(find -L library/core/src -name "*.rt" -newer "$CACHE/core.contracts" -print -quit)" ] || [ -n "$(find -L library/core/specs -name "*.antt" -newer "$CACHE/core.contracts" -print -quit)" ] || [ -n "$(find -L library/core/proofs -path "*/proofs/Impls*.antt" -newer "$CACHE/core.contracts" -print -quit)" ]; then
       NEED_CORE_CONTRACTS=1
     fi
 
