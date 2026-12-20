@@ -20,6 +20,6 @@ bash macos/examples/rtgrep/test_macos.sh
 
 `prove.sh` runs `rattle contracts`, `rattle theorem`, and `rattle typing` for `rtgrep_core` (with `#![targets("x86_64-linux")]`) inside `rattle-bootstrap:latest` using fresh output files per run. Shared `logic.hashes`, `core.logic`, and `core.contracts` are lazily cached and freshness-checked under `build/prover-cache/` in the Lima VM workspace. `--only PREFIX` requires `--trial`.
 
-`build_macos.sh` compiles and links the CLI binary with `rattle build --unproved --target x86-64-macos` (the `std::fs` / `std::thread` shell is unproved on macOS, while the core search crate is proved against the Linux target by AnTT).
+`build_macos.sh` automatically uses the VM-free local macOS compiler (`rattle/build/macos/rattle`) when present, and falls back to the Lima Linux VM otherwise (`--local` / `--use-vm` override). It compiles and links the CLI binary with `rattle build --unproved --target x86-64-macos` (the `std::fs` / `std::thread` shell is unproved on macOS, while the core search crate is proved against the Linux target by AnTT).
 
 CLI notes: single-line literal patterns only (patterns containing `\n` exit with status `2`), flags must precede `PATTERN`, combined short flags (such as `-nl` or `-j4`) are not supported, `-` searches stdin (including alongside file paths), and non-UTF-8 directory entries and symlinks are skipped.

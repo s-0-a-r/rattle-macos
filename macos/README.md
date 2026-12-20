@@ -122,13 +122,30 @@ Current macOS limitations:
 - Direct Mach-O emission, `--image` C FFI on macOS, and `rattle build -O3 --target x86-64-macos`.
 - `ioctl(TCGETS)` zeroes the 36-byte `termios` buffer (only `isatty` status is checked).
 
+## VM-free local macOS compiler
+
+Build the prover-free `rattle` compiler (`rattle/build/macos/rattle`) and prebuilt stdlib cache (`rattle/build/macos/std/`) once using the Lima Linux VM:
+
+```sh
+bash macos/build_macos_compiler.sh
+```
+
+After that, `macos/rattle-macos-build.sh` and `macos/examples/rtgrep/build_macos.sh` run locally on macOS (under Rosetta 2) with zero Lima VM calls by default.
+
+- `--local` requires the local macOS compiler and fails if missing.
+- `--use-vm` forces building inside the Lima Linux VM.
+- `--compiler PATH` selects a custom local compiler binary (implies `--local`).
+- `--std-dir PATH` selects a custom prebuilt stdlib directory (default: `<compiler-dir>/std`).
+
+The local compiler omits AnTT (`contracts`, `theorem`, `typing`, and `verdict` return an explicit error). Run proofs through `macos/examples/rtgrep/prove.sh` or the Linux VM.
+
 ## Run host boundary tests
 
 ```sh
 bash macos/test_macos.sh
 ```
 
-This checks shell syntax across `macos/*.sh` and `macos/examples/rtgrep/*.sh`, confirms `macos/rattle-link-macos.sh` rejects missing images, verifies `macos/rattle-macos-build.sh` CLI and path validation offline, compiles `macos/test_darwin_host.c` with `clang -arch x86_64 -O2 -Wall -Wextra -Werror`, and runs all syscall, memory, wait/wake, spawn, and directory tests under Rosetta 2.
+This checks shell syntax across `macos/*.sh` and `macos/examples/rtgrep/*.sh`, confirms `macos/rattle-link-macos.sh` rejects missing images, verifies `macos/build_macos_compiler.sh` and `macos/rattle-macos-build.sh` CLI and path validation offline, compiles `macos/test_darwin_host.c` with `clang -arch x86_64 -O2 -Wall -Wextra -Werror`, and runs all syscall, memory, wait/wake, spawn, and directory tests under Rosetta 2.
 
 ## Examples
 
