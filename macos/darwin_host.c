@@ -45,7 +45,7 @@ typedef struct RattleDarwinHost {
     uint64_t (*remap_pages)(void *ptr, uint64_t old_size, uint64_t new_size);
     void (*wait)(const uint32_t *word, uint32_t expected, uint8_t has_timeout, uint64_t ns);
     void (*wake)(const uint32_t *word, uint32_t count);
-    uint8_t (*spawn)(void (*entry)(void *), void *arg, uint64_t stack_size);
+    uint8_t (*spawn)(const void *entry_descriptor, void *arg, uint64_t stack_size);
     int64_t (*report)(const uint8_t *ptr, uint64_t size);
     int64_t (*syscall)(
         uint64_t a1,
@@ -65,13 +65,27 @@ static int darwin_to_linux_errno(int e) {
     case ENOSYS: return 38;
     case ENOTEMPTY: return 39;
     case ELOOP: return 40;
+    case ENOLCK: return 37;
+    case ENOMSG: return 42;
+    case EIDRM: return 43;
+    case EPROTO: return 71;
+    case EBADMSG: return 74;
     case EOVERFLOW: return 75;
+    case EILSEQ: return 84;
+    case ENOTSOCK: return 88;
+    case EDESTADDRREQ: return 89;
+    case EMSGSIZE: return 90;
+    case EPROTOTYPE: return 91;
+    case ENOPROTOOPT: return 92;
+    case EPROTONOSUPPORT: return 93;
+    case ENOTSUP: return 95;
     case EOPNOTSUPP: return 95;
     case EAFNOSUPPORT: return 97;
     case EADDRINUSE: return 98;
     case EADDRNOTAVAIL: return 99;
     case ENETDOWN: return 100;
     case ENETUNREACH: return 101;
+    case ENETRESET: return 102;
     case ECONNABORTED: return 103;
     case ECONNRESET: return 104;
     case ENOBUFS: return 105;
@@ -79,6 +93,7 @@ static int darwin_to_linux_errno(int e) {
     case ENOTCONN: return 107;
     case ETIMEDOUT: return 110;
     case ECONNREFUSED: return 111;
+    case EHOSTDOWN: return 112;
     case EHOSTUNREACH: return 113;
     case EALREADY: return 114;
     case EINPROGRESS: return 115;
@@ -96,18 +111,35 @@ static int64_t wrap_result(int64_t r) {
     return r;
 }
 
-static int linux_to_darwin_open_flags(int lf) {
-    int df = lf & 3;
-    if (lf & 00000100) df |= O_CREAT;
-    if (lf & 00000200) df |= O_EXCL;
-    if (lf & 00000400) df |= O_NOCTTY;
-    if (lf & 00001000) df |= O_TRUNC;
-    if (lf & 00002000) df |= O_APPEND;
-    if (lf & 00004000) df |= O_NONBLOCK;
-    if (lf & 00200000) df |= O_DIRECTORY;
-    if (lf & 00400000) df |= O_NOFOLLOW;
-    if (lf & 0x80000)  df |= O_CLOEXEC;
-    return df;
+static int linux_to_darwin_open_flags(uint32_t lf, int *out_df) {
+    uint32_t acc = lf & 3u;
+    if (acc == 3u) {
+        return -22;
+    }
+    int df = (int)acc;
+    uint32_t rem = lf & ~3u;
+    if (rem & 00000100u) { df |= O_CREAT; rem &= ~00000100u; }
+    if (rem & 00000200u) { df |= O_EXCL; rem &= ~00000200u; }
+    if (rem & 00000400u) { df |= O_NOCTTY; rem &= ~00000400u; }
+    if (rem & 00001000u) { df |= O_TRUNC; rem &= ~00001000u; }
+    if (rem & 00002000u) { df |= O_APPEND; rem &= ~00002000u; }
+    if (rem & 00004000u) { df |= O_NONBLOCK; rem &= ~00004000u; }
+    if ((rem & 04010000u) == 04010000u) {
+        df |= O_SYNC;
+        rem &= ~04010000u;
+    } else if (rem & 00010000u) {
+        df |= O_DSYNC;
+        rem &= ~00010000u;
+    }
+    if (rem & 00100000u) { rem &= ~00100000u; }
+    if (rem & 00200000u) { df |= O_DIRECTORY; rem &= ~00200000u; }
+    if (rem & 00400000u) { df |= O_NOFOLLOW; rem &= ~00400000u; }
+    if (rem & 02000000u) { df |= O_CLOEXEC; rem &= ~02000000u; }
+    if (rem != 0u) {
+        return -22;
+    }
+    *out_df = df;
+    return 0;
 }
 
 static int linux_to_darwin_dirfd(int fd) {
@@ -156,16 +188,15 @@ static void host_unmap_pages(void *ptr, uint64_t size) {
 }
 
 static uint64_t host_remap_pages(void *ptr, uint64_t old_size, uint64_t new_size) {
-    size_t len = new_size == 0 ? PAGE_BYTES : (size_t)new_size;
-    void *next = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (ptr == NULL || old_size == 0 || new_size < old_size) {
+        return 0;
+    }
+    void *next = mmap(NULL, (size_t)new_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (next == MAP_FAILED) {
         return 0;
     }
-    if (ptr != NULL && old_size != 0) {
-        size_t copy = old_size < new_size ? (size_t)old_size : (size_t)new_size;
-        memcpy(next, ptr, copy);
-        munmap(ptr, (size_t)old_size);
-    }
+    memcpy(next, ptr, (size_t)old_size);
+    munmap(ptr, (size_t)old_size);
     return (uint64_t)(uintptr_t)next;
 }
 
@@ -176,8 +207,12 @@ static void host_wait(const uint32_t *word, uint32_t expected, uint8_t has_timeo
     }
     uint32_t timeout_us = 0;
     if (has_timeout) {
-        uint64_t us = (ns + 999ull) / 1000ull;
-        timeout_us = us > UINT32_MAX ? UINT32_MAX : (uint32_t)us;
+        uint64_t max_ns = (uint64_t)UINT32_MAX * 1000ull;
+        if (ns >= max_ns) {
+            timeout_us = UINT32_MAX;
+        } else {
+            timeout_us = (uint32_t)((ns + 999ull) / 1000ull);
+        }
     }
     __ulock_wait(UL_COMPARE_AND_WAIT, (void *)(uintptr_t)word, (uint64_t)expected, timeout_us);
 }
@@ -187,8 +222,8 @@ static void host_wake(const uint32_t *word, uint32_t count) {
     __ulock_wake(op, (void *)(uintptr_t)word, 0);
 }
 
-static uint8_t host_spawn(void (*entry)(void *), void *arg, uint64_t stack_size) {
-    (void)entry;
+static uint8_t host_spawn(const void *entry_descriptor, void *arg, uint64_t stack_size) {
+    (void)entry_descriptor;
     (void)arg;
     (void)stack_size;
     return 0;
@@ -206,19 +241,18 @@ static int64_t host_syscall(
     uint64_t a5,
     uint64_t a6,
     uint64_t nr) {
-    (void)a5;
-    (void)a6;
     struct stat st;
     switch (nr) {
     case 0:
         return wrap_result((int64_t)read((int)a1, (void *)(uintptr_t)a2, (size_t)a3));
     case 1:
         return wrap_result((int64_t)write((int)a1, (const void *)(uintptr_t)a2, (size_t)a3));
-    case 2:
-        return wrap_result((int64_t)open(
-            (const char *)(uintptr_t)a1,
-            linux_to_darwin_open_flags((int)a2),
-            (mode_t)a3));
+    case 2: {
+        int df = 0;
+        int err = linux_to_darwin_open_flags((uint32_t)a2, &df);
+        if (err < 0) return err;
+        return wrap_result((int64_t)open((const char *)(uintptr_t)a1, df, (mode_t)a3));
+    }
     case 3:
         return wrap_result((int64_t)close((int)a1));
     case 4:
@@ -294,19 +328,24 @@ static int64_t host_syscall(
     }
     case 231:
         _exit((int)a1);
-    case 257:
+    case 257: {
+        int df = 0;
+        int err = linux_to_darwin_open_flags((uint32_t)a3, &df);
+        if (err < 0) return err;
         return wrap_result((int64_t)openat(
             linux_to_darwin_dirfd((int)a1),
             (const char *)(uintptr_t)a2,
-            linux_to_darwin_open_flags((int)a3),
+            df,
             (mode_t)a4));
+    }
     case 258:
         return wrap_result((int64_t)mkdirat(
             linux_to_darwin_dirfd((int)a1),
             (const char *)(uintptr_t)a2,
             (mode_t)a3));
     case 262: {
-        int flags = ((int)a4 & LINUX_AT_SYMLINK_NOFOLLOW) ? AT_SYMLINK_NOFOLLOW : 0;
+        if (((uint32_t)a4 & ~(uint32_t)LINUX_AT_SYMLINK_NOFOLLOW) != 0u) return -22;
+        int flags = ((uint32_t)a4 & (uint32_t)LINUX_AT_SYMLINK_NOFOLLOW) ? AT_SYMLINK_NOFOLLOW : 0;
         if (fstatat(linux_to_darwin_dirfd((int)a1), (const char *)(uintptr_t)a2, &st, flags) < 0) {
             return -(int64_t)darwin_to_linux_errno(errno);
         }
@@ -314,7 +353,8 @@ static int64_t host_syscall(
         return 0;
     }
     case 263: {
-        int flags = ((int)a3 & LINUX_AT_REMOVEDIR) ? AT_REMOVEDIR : 0;
+        if (((uint32_t)a3 & ~(uint32_t)LINUX_AT_REMOVEDIR) != 0u) return -22;
+        int flags = ((uint32_t)a3 & (uint32_t)LINUX_AT_REMOVEDIR) ? AT_REMOVEDIR : 0;
         return wrap_result((int64_t)unlinkat(
             linux_to_darwin_dirfd((int)a1),
             (const char *)(uintptr_t)a2,
@@ -324,7 +364,7 @@ static int64_t host_syscall(
         arc4random_buf((void *)(uintptr_t)a1, (size_t)a2);
         return (int64_t)a2;
     case 328:
-        if ((int64_t)a4 == -1) {
+        if ((int64_t)a4 == -1 && a5 == 0 && a6 == 0) {
             return wrap_result((int64_t)writev((int)a1, (const struct iovec *)(uintptr_t)a2, (int)a3));
         }
         return -38;
@@ -494,7 +534,11 @@ int main(int argc, char **argv, char **envp) {
     pthread_t self = pthread_self();
     uint64_t stack_top = (uint64_t)(uintptr_t)pthread_get_stackaddr_np(self);
     uint64_t stack_size = (uint64_t)pthread_get_stacksize_np(self);
-    uint64_t stack_low = stack_top - stack_size + (stack_size > C_STACK_MARGIN ? C_STACK_MARGIN : 0);
+    if (stack_size <= C_STACK_MARGIN + PAGE_BYTES) {
+        fprintf(stderr, "rattle-darwin: stack too small\n");
+        return 127;
+    }
+    uint64_t stack_low = stack_top - stack_size + C_STACK_MARGIN;
 
     static const RattleDarwinHost host = {
         .map_pages = host_map_pages,

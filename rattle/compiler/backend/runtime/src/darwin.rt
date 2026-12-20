@@ -1,12 +1,5 @@
-// Copyright 2026 Anthropic PBC
+// Copyright 2026 s0ar
 // SPDX-License-Identifier: Apache-2.0
-// Added by s0ar, 2026-12-20
-
-//! Runtime object for `Starter::Darwin`.
-//!
-//! Routes process entry, memory, futex, report, and system-call stubs through a
-//! single host function table pointer passed by the macOS loader into `_start`
-//! and stored in `Runtime::Settings` at `DARWIN_HOST`.
 
 ghost { from Rattle.runtime.specs.Routines use AreFew };
 
@@ -30,7 +23,6 @@ const TABLES_START: i32 = 0;
 const TABLES_SIZE: i32 = 8;
 const STACK_SIZE: i32 = 16;
 
-// Offsets inside C `struct RattleDarwinHost`.
 const HOST_MAP_PAGES: i32 = 0;
 const HOST_UNMAP_PAGES: i32 = 8;
 const HOST_REMAP_PAGES: i32 = 16;
@@ -86,7 +78,7 @@ fn start(main: Symbol, tables: u64, reserve: i32, fills: &Fills) -> Code
     requires few { AreFew fills.now.ids fills.now.holes }
 {
     let mut asm = Assembler::new();
-    // Entry `rsp % 16 == 8`; subtracting 56 aligns the stack for calls and saves six registers.
+    // Entry `rsp % 16 == 8`.
     asm.emit(Alu(Sub, Rsp, Imm(56)));
     asm.emit(Store(Width::Bits64, at(Rsp, 8), Rbx));
     asm.emit(Store(Width::Bits64, at(Rsp, 16), Rbp));
@@ -178,7 +170,7 @@ fn system_call(name: &str, number: u16, narrow: u8) -> Definition {
     clear_if_odd(&mut asm, narrow / 16, R8);
     clear_if_odd(&mut asm, narrow / 32, R9);
 
-    // Passes the Linux syscall number as the 7th System V argument on the stack.
+    // `HOST_SYSCALL` reads `nr` as its 7th System V argument at `[rsp+0]`; subtracting 24 keeps 16-byte call alignment.
     asm.emit(Alu(Sub, Rsp, Imm(24)));
     asm.emit(Mov(R10, Imm(number as i32)));
     asm.emit(Store(Width::Bits64, at(Rsp, 0), R10));

@@ -8,6 +8,10 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 IMAGE="$1"
+if [ ! -f "$IMAGE" ]; then
+  echo "error: image not found: $IMAGE" >&2
+  exit 1
+fi
 OUTPUT="$2"
 
 clang -arch x86_64 -O2 -Wall -Wextra -Werror \

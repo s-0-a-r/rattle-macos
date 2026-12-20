@@ -236,7 +236,7 @@ pub struct Arguments<'a> {
     stack_size: u64,
     table_space: u64,
     pub uses_avx512: bool,
-    pub target: Target,
+    target: Option<Target>,
     pub foreign_stack: u64,
     search_depth: u32,
     effort: EffortConfig,
@@ -293,7 +293,7 @@ impl<'a> Arguments<'a> {
             stack_size: limits::DEFAULT_STACK_BYTES,
             table_space: limits::DEFAULT_TABLE_SPACE_BYTES,
             uses_avx512: false,
-            target: Target::X86_64Linux,
+            target: None,
             foreign_stack: limits::DEFAULT_FOREIGN_STACK_BYTES,
             search_depth: limits::DEFAULT_SEARCH_DEPTH,
             effort: EffortConfig::default(),
@@ -512,13 +512,11 @@ impl<'a> Arguments<'a> {
     }
 
     fn check_target(&self) -> Result<(), String> {
-        if self.target == Target::X86_64Macos {
-            if !matches!(self.step, Step::Link) {
-                return Err(String::from("error: only `link` takes `--target x86-64-macos`"));
-            }
-            if self.image.is_some() {
-                return Err(String::from("error: `--target x86-64-macos` cannot be used with `--image`"));
-            }
+        if self.target.is_some() && !matches!(self.step, Step::Link) {
+            return Err(String::from("error: only `link` takes `--target`"));
+        }
+        if self.target() == Target::X86_64Macos && self.image.is_some() {
+            return Err(String::from("error: `--target x86-64-macos` cannot be used with `--image`"));
         }
         Ok(())
     }
@@ -539,6 +537,10 @@ impl<'a> Arguments<'a> {
             || matches!(self.image, Some(it) if it == path)
             || matches!(self.logic_hashes, Some(it) if it == path)
             || matches!(self.profile, Some(it) if it == path)
+    }
+
+    pub fn target(&self) -> Target {
+        self.target.unwrap_or(Target::X86_64Linux)
     }
 
     pub fn level(&self) -> Level {
@@ -640,7 +642,7 @@ impl<'a> Arguments<'a> {
             "--stack-size" => self.stack_size = parse_stack_size(value)?,
             "--table-space" => self.table_space = parse_size(value)?,
             "--processor" => self.uses_avx512 = parse_processor(value)?,
-            "--target" => self.target = parse_target(value)?,
+            "--target" => self.target = Some(parse_target(value)?),
             "--foreign-stack" => self.foreign_stack = parse_size(value)?,
             "--threads" => self.threads = Some(parse_count(value)?),
             "--seed" => self.seed = Some(parse_amount(value)?),

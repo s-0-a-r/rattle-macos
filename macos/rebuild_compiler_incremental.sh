@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Incrementally rebuilds modified compiler crates and their transitive reverse
-# dependents inside rattle-bootstrap:latest against cached build/stage3/.
-# Usage: bash /work/rattle/macos/rebuild_compiler_incremental.sh [crate...]
-
 cd /work/rattle/rattle
 source bootstrap/steps.sh
 
@@ -26,8 +22,17 @@ else
   )
 fi
 
+declare -A known=()
+for crate in $(crates compiler/cli/rattle); do
+  known["$crate"]=1
+done
+
 declare -A dirty=()
 for c in "${ROOTS[@]}"; do
+  if [ -z "${known[$c]:-}" ]; then
+    echo "error: unknown crate: $c" >&2
+    exit 1
+  fi
   dirty["$c"]=1
 done
 
@@ -54,7 +59,6 @@ for crate in "${ordered[@]}"; do
   source_step "$R" "$OUT" "$crate" bodies
 done
 
-# Compile objects in parallel batches bounded by nproc.
 jobs=()
 for crate in "${ordered[@]}"; do
   if [ "${#jobs[@]}" -ge "$(nproc)" ]; then
@@ -71,6 +75,8 @@ done
 echo "Relinking build/stage3/rattle"
 link "$R" "$OUT" rattle --image "$IMAGE"
 rm -f "$R"
-cp -f "$OUT/rattle" /host-build/stage3-rattle
-cp -f "$OUT/rattle" /host-build/rattle
+if [ -d /host-build ]; then
+  cp -f "$OUT/rattle" /host-build/stage3-rattle
+  cp -f "$OUT/rattle" /host-build/rattle
+fi
 sha256sum "$OUT/rattle"

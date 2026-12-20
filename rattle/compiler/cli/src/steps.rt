@@ -218,7 +218,7 @@ pub fn link_inputs(
     parallel::leave(pool, inputs);
 
     let (limits, config) = (arguments.limits, arguments.runtime());
-    let starter = match arguments.target {
+    let starter = match arguments.target() {
         Target::X86_64Linux => runtime::Starter::Linux,
         Target::X86_64Macos => runtime::Starter::Darwin,
     };
