@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-20
 
 //! What a program needs in order to run on x86-64 Linux with no libc: a way to start, and a routine
 //! for each MIR operation that calls the kernel.
@@ -27,6 +28,7 @@ ghost { from std.List use map };
 
 mod calls;
 mod config;
+mod darwin;
 mod fills;
 mod futex;
 mod inputs;
@@ -58,6 +60,7 @@ pub use wanted::Calls;
 pub enum Starter {
     Linux,
     Libc,
+    Darwin,
 }
 
 /// An object that calls `main` and exits with its result. The caller checks that `main` is a
@@ -121,12 +124,15 @@ pub fn unproved_object(
             reserve as i32,
             fills,
         ),
+        Starter::Darwin => {
+            return darwin::object(main, calls, fills, defaults, reserve);
+        }
     };
     with_start(main, calls, fills, start, tables, reserve)
 }
 
 /// At least a page. The linker refuses a size that is too large.
-fn table_bytes(asked: u64) -> u64
+pub(crate) fn table_bytes(asked: u64) -> u64
     ensures { (4096 ≤ result) × (result ≤ 2 ^ 47) }
 {
     asked.max(4096).min(pages::ADDRESS_SPACE_BYTES)
@@ -187,13 +193,13 @@ fn names_of(calls: &[(&str, u16, u8)]) -> Vec<String> {
     names
 }
 
-fn imports(main: Declaration, fills: &Fills) -> Vec<Declaration> {
+pub(crate) fn imports(main: Declaration, fills: &Fills) -> Vec<Declaration> {
     let mut all = fills.imports.clone();
     all.push(main);
     all
 }
 
-fn routine<level l>(symbol: Runtime, name: &str, code: Code) -> Definition
+pub(crate) fn routine<level l>(symbol: Runtime, name: &str, code: Code) -> Definition
 where
     l >= 1,
     logic l
@@ -203,7 +209,7 @@ where
     Definition::new(declaration, Contents::Code(code))
 }
 
-fn settings(tables: u64) -> Definition
+pub(crate) fn settings(tables: u64) -> Definition
     requires { tables ≤ 2 ^ 47 }
     ensures { IsSettings tables result }
 {
@@ -213,7 +219,7 @@ fn settings(tables: u64) -> Definition
 }
 
 /// `ud2` kills the process with SIGILL, even if that signal is blocked or ignored.
-fn ud2() -> Code
+pub(crate) fn ud2() -> Code
     ensures { Meets result (Is Ud2) }
 {
     let mut asm = Assembler::new();
@@ -223,14 +229,14 @@ fn ud2() -> Code
 
 /// `int3` kills the process with SIGTRAP, so an overflow can't be mistaken for a panic. A `ud2`
 /// follows it, in case a debugger goes on.
-fn breakpoint() -> Code
+pub(crate) fn breakpoint() -> Code
     ensures { result ≡ breakpoint }
 {
     Code::new(vec![0xcc, 0x0f, 0x0b], Vec::new())
 }
 
 /// A `struct sigaction` whose handler is `SIG_IGN`. It lies among the code, which never changes.
-fn ignore_action() -> Code
+pub(crate) fn ignore_action() -> Code
     ensures { result ≡ ignore_action }
 {
     let mut bytes = vec![1];
@@ -287,7 +293,7 @@ fn system_call(name: &str, number: u16, narrow: u8) -> Definition
     routine(symbol, &format!("_{name}"), asm.finish_short())
 }
 
-fn clear_if_odd(asm: &mut Assembler, bits: u8, register: Register)
+pub(crate) fn clear_if_odd(asm: &mut Assembler, bits: u8, register: Register)
     ensures appends { Appends asm.old asm.new (ClearsIfOdd bits register) }
     ensures settles { SettlesWithin asm.old asm.new 16 }
 {

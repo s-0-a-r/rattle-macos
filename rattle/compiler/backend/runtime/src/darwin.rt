@@ -1,0 +1,192 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Added by s0ar, 2026-12-20
+
+//! Runtime object for `Starter::Darwin`.
+//!
+//! Routes process entry, memory, futex, report, and system-call stubs through a
+//! single host function table pointer passed by the macOS loader into `_start`
+//! and stored in `Runtime::Settings` at `DARWIN_HOST`.
+
+ghost { from Rattle.runtime.specs.Routines use AreFew };
+
+use crate::{
+    Calls, Fills, RuntimeConfig, at, breakpoint, calls, clear_if_odd, ignore_action, imports,
+    inputs, routine, settings, slots, table_bytes, thread, ud2,
+};
+use assembler::AluOp::{Add, Sub};
+use assembler::Instruction::{Alu, CallIndirect, JumpIndirect, Lea, Mov, MovAbs, Ret, Store, ZeroExtend};
+use assembler::Register::{R8, R9, R10, R11, R12, R13, R14, R15, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Rsi, Rsp};
+use assembler::RelativeOp::{Call, LoadAddress};
+use assembler::Source::{Imm, Mem, Reg};
+use assembler::{Assembler, Width};
+use base::ItemId;
+use object::{Code, Declaration, Definition, Object, Runtime, Symbol};
+
+/// Offset in `Runtime::Settings` storing `const RattleDarwinHost *` (unused `sysinfo` space).
+const DARWIN_HOST: i32 = 32;
+
+const TABLES_START: i32 = 0;
+const TABLES_SIZE: i32 = 8;
+const STACK_SIZE: i32 = 16;
+
+// Offsets inside C `struct RattleDarwinHost`.
+const HOST_MAP_PAGES: i32 = 0;
+const HOST_UNMAP_PAGES: i32 = 8;
+const HOST_REMAP_PAGES: i32 = 16;
+const HOST_WAIT: i32 = 24;
+const HOST_WAKE: i32 = 32;
+const HOST_SPAWN: i32 = 40;
+const HOST_REPORT: i32 = 48;
+const HOST_SYSCALL: i32 = 56;
+
+pub fn object(
+    main: Declaration,
+    calls: &Calls,
+    fills: &Fills,
+    defaults: RuntimeConfig,
+    reserve: u32,
+) -> Object
+    requires fits { reserve < 2 ^ 31 }
+    requires few { AreFew fills.now.ids fills.now.holes }
+{
+    let tables = table_bytes(defaults.table_space());
+    let start_code = start(main.symbol(), tables, reserve as i32, fills);
+    let mut definitions = vec![
+        routine(Runtime::Start, "_start", start_code),
+        routine(Runtime::Overflow, "_overflow", breakpoint()),
+        routine(Runtime::MapPages, "_map_pages", tail_jump(HOST_MAP_PAGES)),
+        routine(Runtime::UnmapPages, "_unmap_pages", tail_jump(HOST_UNMAP_PAGES)),
+        routine(Runtime::RemapPages, "_remap_pages", tail_jump(HOST_REMAP_PAGES)),
+        routine(Runtime::Spawn, "_spawn", tail_jump(HOST_SPAWN)),
+        routine(Runtime::Wait, "_wait", wait_stub()),
+        routine(Runtime::Wake, "_wake", wake_stub()),
+        routine(Runtime::IgnoreAction, "_ignore_action", ignore_action()),
+        routine(Runtime::Panic, "_panic", ud2()),
+        settings(tables),
+        inputs::bounds(),
+    ];
+    if calls.has(ItemId::root("report")) {
+        definitions.push(routine(
+            Runtime::SystemCall(ItemId::root("report")),
+            "_report",
+            tail_jump(HOST_REPORT),
+        ));
+    }
+    for call in calls::CALLS {
+        if calls.has(ItemId::root(call.0)) {
+            definitions.push(system_call(call.0, call.1, call.2));
+        }
+    }
+    Object::new(definitions, imports(main, fills))
+}
+
+/// System V entry: `(host: rdi, stack_low: rsi, bounds: rdx, stack_size: rcx) -> u8`.
+fn start(main: Symbol, tables: u64, reserve: i32, fills: &Fills) -> Code
+    requires few { AreFew fills.now.ids fills.now.holes }
+{
+    let mut asm = Assembler::new();
+    // Entry `rsp % 16 == 8`; subtracting 56 aligns the stack for calls and saves six registers.
+    asm.emit(Alu(Sub, Rsp, Imm(56)));
+    asm.emit(Store(Width::Bits64, at(Rsp, 8), Rbx));
+    asm.emit(Store(Width::Bits64, at(Rsp, 16), Rbp));
+    asm.emit(Store(Width::Bits64, at(Rsp, 24), R12));
+    asm.emit(Store(Width::Bits64, at(Rsp, 32), R13));
+    asm.emit(Store(Width::Bits64, at(Rsp, 40), R14));
+    asm.emit(Store(Width::Bits64, at(Rsp, 48), R15));
+
+    asm.emit(Mov(R12, Reg(Rdi)));
+    asm.emit(Mov(R13, Reg(Rsi)));
+    asm.emit(Mov(R14, Reg(Rdx)));
+    asm.emit(Mov(R15, Reg(Rcx)));
+
+    thread::fill_in_pointers(&mut asm);
+
+    asm.refer(LoadAddress(Rdi), Symbol::Runtime(Runtime::Settings));
+    asm.emit(Lea(Rax, at(Rdi, slots::END)));
+    asm.emit(MovAbs(Rcx, tables));
+    asm.emit(Store(Width::Bits64, at(Rdi, TABLES_START), Rax));
+    asm.emit(Store(Width::Bits64, at(Rdi, TABLES_SIZE), Rcx));
+    asm.emit(Store(Width::Bits64, at(Rdi, STACK_SIZE), R15));
+    asm.emit(Store(Width::Bits64, at(Rdi, DARWIN_HOST), R12));
+
+    asm.refer(LoadAddress(Rdi), Symbol::Static(ItemId::input_bounds()));
+    let mut i: i32 = 0;
+    while i < 6 {
+        let off = i * 8;
+        asm.emit(Mov(Rax, Mem(at(R14, off))));
+        asm.emit(Store(Width::Bits64, at(Rdi, off), Rax));
+        i += 1;
+    }
+
+    asm.emit(Lea(R15, at(R13, reserve)));
+    asm.emit(Mov(Rbp, Imm(0)));
+    asm.emit(Mov(R14, Imm(0)));
+    fills.make_tables(&mut asm);
+
+    asm.refer(Call, main);
+    asm.emit(ZeroExtend(Rax, Width::Bits8));
+
+    asm.emit(Mov(Rbx, Mem(at(Rsp, 8))));
+    asm.emit(Mov(Rbp, Mem(at(Rsp, 16))));
+    asm.emit(Mov(R12, Mem(at(Rsp, 24))));
+    asm.emit(Mov(R13, Mem(at(Rsp, 32))));
+    asm.emit(Mov(R14, Mem(at(Rsp, 40))));
+    asm.emit(Mov(R15, Mem(at(Rsp, 48))));
+    asm.emit(Alu(Add, Rsp, Imm(56)));
+    asm.emit(Ret);
+
+    asm.finish_short()
+}
+
+fn load_host_fn(asm: &mut Assembler, offset: i32) {
+    asm.refer(LoadAddress(R11), Symbol::Runtime(Runtime::Settings));
+    asm.emit(Mov(R11, Mem(at(R11, DARWIN_HOST))));
+    asm.emit(Mov(R11, Mem(at(R11, offset))));
+}
+
+fn tail_jump(offset: i32) -> Code {
+    let mut asm = Assembler::new();
+    load_host_fn(&mut asm, offset);
+    asm.emit(JumpIndirect(R11));
+    asm.finish_short()
+}
+
+fn wait_stub() -> Code {
+    let mut asm = Assembler::new();
+    asm.emit(ZeroExtend(Rsi, Width::Bits32));
+    asm.emit(ZeroExtend(Rdx, Width::Bits8));
+    load_host_fn(&mut asm, HOST_WAIT);
+    asm.emit(JumpIndirect(R11));
+    asm.finish_short()
+}
+
+fn wake_stub() -> Code {
+    let mut asm = Assembler::new();
+    asm.emit(ZeroExtend(Rsi, Width::Bits32));
+    load_host_fn(&mut asm, HOST_WAKE);
+    asm.emit(JumpIndirect(R11));
+    asm.finish_short()
+}
+
+fn system_call(name: &str, number: u16, narrow: u8) -> Definition {
+    let mut asm = Assembler::new();
+    clear_if_odd(&mut asm, narrow, Rdi);
+    clear_if_odd(&mut asm, narrow / 2, Rsi);
+    clear_if_odd(&mut asm, narrow / 4, Rdx);
+    clear_if_odd(&mut asm, narrow / 8, Rcx);
+    clear_if_odd(&mut asm, narrow / 16, R8);
+    clear_if_odd(&mut asm, narrow / 32, R9);
+
+    // Passes the Linux syscall number as the 7th System V argument on the stack.
+    asm.emit(Alu(Sub, Rsp, Imm(24)));
+    asm.emit(Mov(R10, Imm(number as i32)));
+    asm.emit(Store(Width::Bits64, at(Rsp, 0), R10));
+    load_host_fn(&mut asm, HOST_SYSCALL);
+    asm.emit(CallIndirect(R11));
+    asm.emit(Alu(Add, Rsp, Imm(24)));
+    asm.emit(Ret);
+
+    let symbol = Runtime::SystemCall(ItemId::root(name));
+    routine(symbol, &format!("_{name}"), asm.finish_short())
+}
