@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-20
 
 //! The `rattle` command: `cli`'s steps that compile, and those that optimize, prove and interpret.
 
@@ -12,6 +13,7 @@ mod assembly;
 mod axioms;
 mod bodies;
 mod build;
+mod building;
 mod config;
 mod expand;
 mod foreign;

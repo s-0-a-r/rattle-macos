@@ -1,9 +1,10 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-20
 
 //! Builds an executable from all its crates' MIR, as a verdict does, but with no proofs.
 
-use crate::{config, proved};
+use crate::{building, config};
 use backend::Program;
 use base::ItemId;
 use cli::arguments::Arguments;
@@ -41,7 +42,7 @@ pub fn write_executable(
         limits: arguments.limits,
         runtime: arguments.runtime(),
     };
-    let message = match proved::build(arguments, program, config::of(arguments), pool) {
+    let message = match building::build(arguments, program, config::of(arguments), pool) {
         Ok(built) => return disk::write_executable(arguments.output, &built.bytes),
         Err(message) => message,
     };

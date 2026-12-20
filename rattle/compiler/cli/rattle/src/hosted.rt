@@ -1,12 +1,13 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-20
 
 //! Makes the executable of a conditional verdict. The proved backend builds and checks it, with the adapters
 //! and the image's stubs as code that has no MIR. No theorem covers those, or the second link, which gives
 //! the same code the hosted runtime.
 
 use crate::ids::Ids;
-use crate::{axioms, bodies, config, proved};
+use crate::{axioms, bodies, building, config};
 use backend::Program;
 use cli::arguments::Arguments;
 use cli::steps::{image_error, link_error};
@@ -96,7 +97,7 @@ fn compile(
         runtime: arguments.runtime(),
     };
     let config = config::of(arguments).keeping_atomics();
-    Ok(proved::build(arguments, program, config, pool)?.unlinked)
+    Ok(building::build(arguments, program, config, pool)?.unlinked)
 }
 
 #[never_panics]
