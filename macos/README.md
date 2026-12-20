@@ -128,7 +128,11 @@ Current macOS limitations:
 bash macos/test_macos.sh
 ```
 
-This checks shell syntax across all `macos/*.sh` scripts, confirms `macos/rattle-link-macos.sh` rejects missing images, verifies `macos/rattle-macos-build.sh` CLI and path validation offline, compiles `macos/test_darwin_host.c` with `clang -arch x86_64 -O2 -Wall -Wextra -Werror`, and runs all syscall, memory, wait/wake, spawn, and directory tests under Rosetta 2.
+This checks shell syntax across `macos/*.sh` and `macos/examples/rtgrep/*.sh`, confirms `macos/rattle-link-macos.sh` rejects missing images, verifies `macos/rattle-macos-build.sh` CLI and path validation offline, compiles `macos/test_darwin_host.c` with `clang -arch x86_64 -O2 -Wall -Wextra -Werror`, and runs all syscall, memory, wait/wake, spawn, and directory tests under Rosetta 2.
+
+## Examples
+
+- [`macos/examples/rtgrep/`](examples/rtgrep/README.md) is a parallel literal byte search CLI whose core crate (`rtgrep_core`) is `#![total]` and `#[never_panics]` and proved end-to-end with AnTT (`contracts`, `theorem`, and `typing`).
 
 ## Incremental compiler rebuilds
 

@@ -9,7 +9,10 @@ bash -n \
   "$SCRIPT_DIR/rattle-link-macos.sh" \
   "$SCRIPT_DIR/rattle-macos-build.sh" \
   "$SCRIPT_DIR/rebuild_compiler_incremental.sh" \
-  "$SCRIPT_DIR/test_macos.sh"
+  "$SCRIPT_DIR/test_macos.sh" \
+  "$SCRIPT_DIR/examples/rtgrep/prove.sh" \
+  "$SCRIPT_DIR/examples/rtgrep/build_macos.sh" \
+  "$SCRIPT_DIR/examples/rtgrep/test_macos.sh"
 
 bash "$SCRIPT_DIR/rattle-macos-build.sh" --help >/dev/null
 
