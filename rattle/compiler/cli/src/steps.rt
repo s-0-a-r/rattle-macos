@@ -1,9 +1,10 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-20
 
 //! What each step reads and writes.
 
-use crate::arguments::{Arguments, has_name};
+use crate::arguments::{Arguments, Target, has_name};
 use crate::disk::Summed;
 use crate::header::Kind;
 use crate::stored::{self, Input};
@@ -217,9 +218,13 @@ pub fn link_inputs(
     parallel::leave(pool, inputs);
 
     let (limits, config) = (arguments.limits, arguments.runtime());
-    let program = codegen::link_program(needed, arguments.crate_name, limits, config, pool).map_err(
-        |error| link_error(arguments, &error),
-    )?;
+    let starter = match arguments.target {
+        Target::X86_64Linux => runtime::Starter::Linux,
+        Target::X86_64Macos => runtime::Starter::Darwin,
+    };
+    let program =
+        codegen::link_program_for(needed, arguments.crate_name, starter, limits, config, pool)
+            .map_err(|error| link_error(arguments, &error))?;
 
     let outcome = disk::write_executable(arguments.output, &program);
     parallel::leave(pool, program.into_runs());

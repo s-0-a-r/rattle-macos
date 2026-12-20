@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-20
 
 //! From MIR to an executable. Nothing here knows the source language.
 //!
@@ -56,7 +57,7 @@ pub use linked::{executable_beside, executable_with_copies, link_pieces, link_wi
 pub use locals::check_locals;
 pub use output::{define_body, define_pointee, define_thunk};
 pub use piece::{check_compiled, compile_piece, compile_piece_with, draft_piece};
-pub use program::{Program, Seen, link_hosted, link_program, runtime_config};
+pub use program::{Program, Seen, link_hosted, link_program, link_program_for, runtime_config};
 pub use recipe::{define_recipe, define_tables, is_scope};
 pub use separate::{Context, Definitions, Series, compile, declare, own_declarations};
 pub use unit::{Named, Part, Unit, without_body};

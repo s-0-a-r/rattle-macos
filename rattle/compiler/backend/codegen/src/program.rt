@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-20
 
 //! Linking a whole program.
 
@@ -82,13 +83,38 @@ pub fn link_program(
     config: RuntimeConfig,
     pool: &Pool,
 ) -> Result<Rope, BuildError> {
-    link_calling(objects, declare_main(main_crate), limits, config, pool)
+    link_program_for(objects, main_crate, Starter::Linux, limits, config, pool)
+}
+
+/// Like [`link_program`], selecting the runtime `starter`.
+#[never_panics]
+pub fn link_program_for(
+    objects: Vec<Object>,
+    main_crate: &str,
+    starter: Starter,
+    limits: CompilationConfig,
+    config: RuntimeConfig,
+    pool: &Pool,
+) -> Result<Rope, BuildError> {
+    link_calling_for(objects, declare_main(main_crate), starter, limits, config, pool)
 }
 
 #[never_panics]
 pub(crate) fn link_calling(
+    objects: Vec<Object>,
+    main: Declaration,
+    limits: CompilationConfig,
+    config: RuntimeConfig,
+    pool: &Pool,
+) -> Result<Rope, BuildError> {
+    link_calling_for(objects, main, Starter::Linux, limits, config, pool)
+}
+
+#[never_panics]
+fn link_calling_for(
     mut objects: Vec<Object>,
     main: Declaration,
+    starter: Starter,
     limits: CompilationConfig,
     config: RuntimeConfig,
     pool: &Pool,
@@ -98,7 +124,7 @@ pub(crate) fn link_calling(
     let calls = system_calls::in_objects(&objects, pool);
     objects.append(&mut unproved_runtime(
         main,
-        Starter::Linux,
+        starter,
         &calls,
         &fills,
         limits,
