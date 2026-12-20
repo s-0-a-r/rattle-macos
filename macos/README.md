@@ -28,7 +28,7 @@ Memory watching (`/proc`) and the `proved` kernel remain Linux-only.
 
 ## Start the x86-64 Rosetta 2 bootstrap VM
 
-Start the VM with 8 CPUs, 22 GiB RAM, and a 12 GiB swapfile so total virtual memory reaches 32+ GiB.
+Start the VM with 8 CPUs, 22 GiB RAM, and a 12 GiB swapfile so total virtual memory reaches 32 GiB or more.
 
 ```sh
 limactl start --name=rattle-linux --tty=false macos/rattle-linux.yaml
@@ -48,6 +48,33 @@ limactl shell rattle-linux -- nerdctl run --rm --platform linux/amd64 -v "$(pwd)
 
 On Apple M5, `avx2_probe` reports non-zero `avx2`, `bmi2`, and `fma` flags and passes `_mm256_add_epi32`.
 
-## Tip for bootstrapping speed
+## Bootstrap `rattle` through Stage 3
 
-`bootstrap/mounts/generate.sh` writes many small files, which is slow over `virtiofs`. Copy the repository to VM-local ext4 (for example `/var/tmp/rattle-work`) before running `rattle/bootstrap.sh` or individual stages.
+Copy the repository onto VM-local ext4 before running `macos/bootstrap_stage3.sh`. That avoids slow small-file writes over `virtiofs`, such as `bootstrap/mounts/generate.sh`.
+
+```sh
+REPO="$(pwd)"
+mkdir -p "$REPO/rattle/build"
+limactl shell rattle-linux -- bash -lc "rm -rf /var/tmp/rattle-work && cp -a '$REPO' /var/tmp/rattle-work"
+limactl shell rattle-linux -- nerdctl run --rm --platform linux/amd64 \
+  -v /var/tmp/rattle-work:/work/rattle \
+  -v "$REPO/rattle/build:/host-build" \
+  rattle-bootstrap:latest \
+  bash /work/rattle/macos/bootstrap_stage3.sh
+```
+
+The script pre-warms Cargo crates with `cargo fetch --locked` before Stage 2 runs `build_image --offline`, and it sets `chmod a+rx build/cargo/release/antt` to restore execute bits that can be dropped when copying from `virtiofs`. After Stage 3 finishes, it copies `stage2-rattle`, `stage3-rattle`, and `rattle` into `rattle/build/` on macOS, then compiles and runs `tests/programs/hello/src/main.rt` as a smoke test.
+
+To verify the output on macOS after the script exits, check `rattle/build/rattle`.
+
+```sh
+ls -lh rattle/build/rattle
+```
+
+Measured wall-clock times on Apple M5 (32 GiB RAM, 8 vCPUs allocated to `rattle-linux`, 22 GiB guest RAM plus 12 GiB swap):
+
+- Stage 0 `build_antt` took 11m 36s, `generate_sources` took 22.9s, and `bootstrap/mounts/generate.sh` took 8m 27s over `virtiofs`.
+- Stage 1 `compile_with_antt` completed inside a run spanning 775m 14s wall-clock (including overnight Mac sleep; 576m 54s user, 54m 46s sys).
+- Stage 2 `compile_with_prover` took 38m 36s, `build_image` took 11m 09s, and `link` took 32.6s.
+- Stage 3 `optimize` took 7m 13s and `link` took 4.4s.
+- Compiling the seven standard library crates and `tests/programs/hello` with `stage3/rattle` and running the result took 11s.

@@ -1,4 +1,4 @@
-<!-- Modified by s0ar, 2026-12-19 -->
+<!-- Modified by s0ar, 2026-12-19, updated 2026-12-20 -->
 # Rattle (`rattle-macos`)
 
 > [!NOTE]
@@ -7,8 +7,8 @@
 ## macOS port status
 
 - **Stage 1 (done).** `antt` and `antt-core` build natively on `aarch64-apple-darwin`, and `antt-elab` reads Mach-O `LC_UUID` so the on-disk proof cache works on macOS.
-- **Stage 2 (in progress).** Bootstrap `rattle` on Apple Silicon using a Lima `vz` Linux VM with Rosetta 2 (AVX2 verified) and Stage 0 complete. See [`macos/README.md`](macos/README.md).
-- **Stage 3 (planned).** Add x86-64 Mach-O output (running under Rosetta 2) and a `libSystem` OS layer while keeping AnTT contract verification (`requires`/`ensures`).
+- **Stage 2 (done).** Self-hosted bootstrapping from Stage 0 through Stage 3 succeeded in a Lima `vz` Linux VM with Rosetta 2 (AVX2 verified). It produced `rattle/build/rattle` (104 MB dev-optimized compiler with prover), which compiled and ran `tests/programs/hello` in 11 seconds. See [`macos/README.md`](macos/README.md).
+- **Stage 3 (planned).** Add x86-64 Mach-O output (running under Rosetta 2) and a `libSystem` OS layer while keeping AnTT contract verification (`requires` and `ensures`).
 
 ---
 
