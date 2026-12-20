@@ -1,0 +1,65 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-20
+
+//! Pure-Rattle backend build helpers shared by proved and prover-free CLIs.
+
+ghost { from Rattle.backend.specs.Build use Builds };
+ghost { from RattleLemmas.Results use IfOk };
+
+use crate::{config, notes};
+use backend::{Built, Config, Program, Retry};
+use cli::arguments::Arguments;
+use cli::messages;
+use codegen::BuildError;
+use pool::Pool;
+
+/// Builds the program, and prints the build's notes.
+#[never_panics]
+#[unconfined]
+pub fn build<level l>(
+    arguments: &Arguments<'_>,
+    program: Program<'_>,
+    config: Config,
+    pool: &Pool,
+) -> Result<Built, String>
+where
+    l >= 1,
+    logic l
+    ensures { IfOk result λ it. Builds program it.bytes }
+{
+    let mut workers = config::workers(arguments, config, pool)?;
+    let built = worded(
+        arguments,
+        backend::build(program, config, &mut workers, pool),
+    )?;
+    if arguments.refuses_fallback {
+        check_optimized(&built.retries)?;
+    }
+
+    notes::of_build(&built, arguments.wants_notes())?;
+    Ok(built)
+}
+
+/// Fails if the build gave up an optimization.
+#[never_panics]
+fn check_optimized(retries: &[Retry]) -> Result<(), String> {
+    let Some(first) = retries.first() else {
+        return Ok(());
+    };
+    let cause = messages::build_error(&first.error, "main");
+    Err(format!("error: the first try failed, and `--no-fallback` allows no other: {cause}"))
+}
+
+#[never_panics]
+pub fn worded<T>(arguments: &Arguments<'_>, outcome: Result<T, BuildError>) -> Result<T, String>
+    ensures { IfOk result λ value. outcome ≡ Ok value }
+{
+    match outcome {
+        Ok(value) => Ok(value),
+        Err(error) => Err(format!(
+            "error: {}",
+            messages::build_error(&error, &format!("{}::main", arguments.crate_name))
+        )),
+    }
+}

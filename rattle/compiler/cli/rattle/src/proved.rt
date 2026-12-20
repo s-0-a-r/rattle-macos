@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-20
 
 //! Makes a proved program's executable. [`executable`] ensures that its bytes are built from the
 //! verdict's crates, and [`write_built`] writes only such bytes. Two things are trusted: that what antt
@@ -7,18 +8,16 @@
 //! `IsAssembled`, if its axioms hold; and the steps around that call.
 
 ghost { from Rattle.assembled.specs.Assembled use IsBuiltWithRoutines };
-ghost { from Rattle.backend.specs.Build use Builds };
 ghost { from Rattle.sparse_file.specs.Writing use MayWrite, Writes };
 ghost { from Rattle.codegen.specs.Program use IsBuiltFrom, code_of };
 ghost { from RattleLemmas.Results use IfOk };
 ghost { from std.List use map };
 
 use crate::ids::Ids;
-use crate::{bodies, config, notes};
-use backend::{Built, Config, Program, Retry};
+use crate::{bodies, building, config};
+use backend::Program;
 use cli::arguments::Arguments;
-use cli::{disk, messages, mir_file};
-use codegen::BuildError;
+use cli::{disk, mir_file};
 use object::Rope;
 use pool::Pool;
 use prover::Verdict;
@@ -137,56 +136,6 @@ where
         limits: verdict.limits(),
         runtime: config,
     };
-    let built = build(arguments, program, config::of_whole_build(arguments), pool)?;
+    let built = building::build(arguments, program, config::of_whole_build(arguments), pool)?;
     Ok(built.bytes)
-}
-
-/// Builds the program, and prints the build's notes.
-#[never_panics]
-#[unconfined]
-pub fn build<level l>(
-    arguments: &Arguments<'_>,
-    program: Program<'_>,
-    config: Config,
-    pool: &Pool,
-) -> Result<Built, String>
-where
-    l >= 1,
-    logic l
-    ensures { IfOk result λ it. Builds program it.bytes }
-{
-    let mut workers = config::workers(arguments, config, pool)?;
-    let built = worded(
-        arguments,
-        backend::build(program, config, &mut workers, pool),
-    )?;
-    if arguments.refuses_fallback {
-        check_optimized(&built.retries)?;
-    }
-
-    notes::of_build(&built, arguments.wants_notes())?;
-    Ok(built)
-}
-
-/// Fails if the build gave up an optimization.
-#[never_panics]
-fn check_optimized(retries: &[Retry]) -> Result<(), String> {
-    let Some(first) = retries.first() else {
-        return Ok(());
-    };
-    let cause = messages::build_error(&first.error, "main");
-    Err(format!("error: the first try failed, and `--no-fallback` allows no other: {cause}"))
-}
-
-#[never_panics]
-pub fn worded<T>(arguments: &Arguments<'_>, outcome: Result<T, BuildError>) -> Result<T, String>
-    ensures { IfOk result λ value. outcome ≡ Ok value }
-{
-    match outcome {
-        Ok(value) => Ok(value),
-        Err(error) => Err(format!(
-            "error: {}",
-            messages::build_error(&error, &format!("{}::main", arguments.crate_name))
-        )),
-    }
 }

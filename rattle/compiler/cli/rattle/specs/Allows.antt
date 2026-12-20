@@ -1,5 +1,6 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
+-- Modified by s0ar, 2026-12-20
 
 -- What each function may do beyond its bounds' methods. The longest path that it is in decides.
 
@@ -123,6 +124,9 @@ allowances = [
   ("build::stamp::Stamp::impl-Clone::clone", no_more),
   ("build::stamp::Stamp::impl-PartialEq::eq", no_more),
   ("build::whole::write_executable", unrestricted),
+  ("building", unrestricted),
+  ("building::check_optimized", allocations),
+  ("building::worded", allocations),
   ("config::workers", calls_named [ "close", "fstat", "openat", "read", "write" ]),
   ("config::workers_for_library", calls_named [ "write" ]),
   ("expand::run", unrestricted),
@@ -168,8 +172,6 @@ allowances = [
   ("proofs::write_before", calls_named [ "close", "openat", "write" ]),
   ("proofs::write_theorem", unrestricted),
   ("proved", unrestricted),
-  ("proved::check_optimized", allocations),
-  ("proved::worded", allocations),
   ("proved::write_built", calls_named [ "pwrite64" ]),
   ("run", unrestricted),
   ("sources::impl-Sources-a::none", no_more),

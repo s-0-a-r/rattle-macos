@@ -6,6 +6,7 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 bash -n \
+  "$SCRIPT_DIR/build_macos_compiler.sh" \
   "$SCRIPT_DIR/rattle-link-macos.sh" \
   "$SCRIPT_DIR/rattle-macos-build.sh" \
   "$SCRIPT_DIR/rebuild_compiler_incremental.sh" \
@@ -14,7 +15,29 @@ bash -n \
   "$SCRIPT_DIR/examples/rtgrep/build_macos.sh" \
   "$SCRIPT_DIR/examples/rtgrep/test_macos.sh"
 
+bash "$SCRIPT_DIR/build_macos_compiler.sh" --help >/dev/null
 bash "$SCRIPT_DIR/rattle-macos-build.sh" --help >/dev/null
+
+if bash "$SCRIPT_DIR/build_macos_compiler.sh" --bogus >/dev/null 2>&1; then
+  echo "error: expected build_macos_compiler.sh to fail on unknown option" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/build_macos_compiler.sh" --work-dir "relative/path" >/dev/null 2>&1; then
+  echo "error: expected build_macos_compiler.sh to reject relative --work-dir" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/build_macos_compiler.sh" --out-dir "" >/dev/null 2>&1; then
+  echo "error: expected build_macos_compiler.sh to reject empty --out-dir" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/build_macos_compiler.sh" --vm "" >/dev/null 2>&1; then
+  echo "error: expected build_macos_compiler.sh to reject empty --vm" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/build_macos_compiler.sh" --work-dir "" >/dev/null 2>&1; then
+  echo "error: expected build_macos_compiler.sh to reject empty --work-dir" >&2
+  exit 1
+fi
 
 if bash "$SCRIPT_DIR/rattle-link-macos.sh" "$TMP_DIR/missing.rtimg" "$TMP_DIR/out" >/dev/null 2>&1; then
   echo "error: expected rattle-link-macos.sh to fail on missing image" >&2
@@ -68,6 +91,43 @@ if bash "$SCRIPT_DIR/rattle-macos-build.sh" --src-dir "$TMP_DIR/src" "$TMP_DIR/v
 fi
 if bash "$SCRIPT_DIR/rattle-macos-build.sh" --src-dir "$TMP_DIR/src" "$TMP_DIR/src/escape.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
   echo "error: expected rattle-macos-build.sh to reject symlink escaping --src-dir" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" --local --use-vm "$TMP_DIR/valid.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject --local with --use-vm" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" --use-vm --compiler "$TMP_DIR/rattle" "$TMP_DIR/valid.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject --use-vm with --compiler" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" --local --vm other-vm "$TMP_DIR/valid.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject --local with --vm" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" --compiler "$TMP_DIR/rattle" --vm other-vm "$TMP_DIR/valid.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject --compiler with --vm" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" --local --compiler "$TMP_DIR/no-such-rattle" "$TMP_DIR/valid.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject missing local compiler" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" --local --compiler "$TMP_DIR/src" "$TMP_DIR/valid.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject directory as --compiler" >&2
+  exit 1
+fi
+bash "$SCRIPT_DIR/examples/rtgrep/build_macos.sh" --help >/dev/null
+if bash "$SCRIPT_DIR/examples/rtgrep/build_macos.sh" --local --use-vm "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rtgrep build_macos.sh to reject --local with --use-vm" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/examples/rtgrep/build_macos.sh" --compiler "$TMP_DIR/rattle" --vm other-vm "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rtgrep build_macos.sh to reject --compiler with --vm" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/examples/rtgrep/build_macos.sh" --local --compiler "$TMP_DIR/no-such-rattle" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rtgrep build_macos.sh to reject missing local compiler" >&2
   exit 1
 fi
 

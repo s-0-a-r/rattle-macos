@@ -1,10 +1,11 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-20
 
 //! The steps that write a crate's bodies, and an optimized object from those. Only `link` takes such an
 //! object, so it gets no verdict.
 
-use crate::proved::worded;
+use crate::building::worded;
 use crate::{config, notes};
 use base::ItemId;
 use cli::arguments::{Arguments, Level};

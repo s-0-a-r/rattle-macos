@@ -5,28 +5,46 @@ usage() {
   cat <<'EOF'
 usage: rattle-macos-build.sh [OPTION]... <root.rt> <output-macho>
 
-Compiles a Rattle crate inside the Lima x86-64 Linux bootstrap VM using
-`rattle build --unproved --target x86-64-macos`, then wraps the resulting
-standalone image into a native Mach-O x86-64 executable via
-macos/rattle-link-macos.sh.
+Compiles a Rattle crate using `rattle build --unproved --target x86-64-macos`,
+then wraps the resulting standalone ELF image into an x86-64 Mach-O executable
+via macos/rattle-link-macos.sh.
+
+By default (auto mode), runs the VM-free local macOS compiler at
+`rattle/build/macos/rattle` when present, and falls back to the Lima Linux VM.
 
 options:
   --crate-name NAME  crate name (default: root filename without .rt)
   --src-dir DIR      source directory for multi-file crates (must contain root.rt)
   --no-std           compile without prebuilt standard library crates
   --baseline         use --baseline code generation instead of dev build
-  --vm NAME          Lima VM name (default: rattle-linux)
+  --local            require the VM-free local macOS compiler
+  --use-vm           force building inside the Lima Linux VM
+  --compiler PATH    path to local macOS rattle compiler (implies --local)
+  --std-dir PATH     path to prebuilt stdlib directory (default: <compiler-dir>/std)
+  --vm NAME          Lima VM name (default: rattle-linux, implies --use-vm in auto mode)
   --work-dir PATH    VM workspace path containing rattle/ (default: /var/tmp/rattle-work)
   -h, --help         show this help text
 EOF
 }
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname -- "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+DEFAULT_COMPILER="$REPO_ROOT/rattle/build/macos/rattle"
+DEFAULT_STD_DIR="$REPO_ROOT/rattle/build/macos/std"
+
 CRATE_NAME=""
 SRC_DIR=""
 HAS_SRC_DIR=0
 USE_STD=1
 LEVEL_FLAG=""
+MODE="auto"
+EXPLICIT_LOCAL=0
+EXPLICIT_VM=0
+EXPLICIT_VM_OPTS=0
+COMPILER="$DEFAULT_COMPILER"
+HAS_COMPILER=0
+STD_DIR="$DEFAULT_STD_DIR"
+HAS_STD_DIR=0
 VM="rattle-linux"
 WORK_DIR="/var/tmp/rattle-work"
 POSITIONAL=()
@@ -57,14 +75,42 @@ while [ "$#" -gt 0 ]; do
       LEVEL_FLAG="--baseline"
       shift
       ;;
+    --local)
+      EXPLICIT_LOCAL=1
+      MODE="local"
+      shift
+      ;;
+    --use-vm)
+      EXPLICIT_VM=1
+      MODE="vm"
+      shift
+      ;;
+    --compiler)
+      [ "$#" -ge 2 ] || { echo "error: --compiler needs a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --compiler cannot be empty" >&2; exit 2; }
+      COMPILER="$2"
+      HAS_COMPILER=1
+      shift 2
+      ;;
+    --std-dir)
+      [ "$#" -ge 2 ] || { echo "error: --std-dir needs a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --std-dir cannot be empty" >&2; exit 2; }
+      STD_DIR="$2"
+      HAS_STD_DIR=1
+      shift 2
+      ;;
     --vm)
       [ "$#" -ge 2 ] || { echo "error: --vm needs a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --vm cannot be empty" >&2; exit 2; }
       VM="$2"
+      EXPLICIT_VM_OPTS=1
       shift 2
       ;;
     --work-dir)
       [ "$#" -ge 2 ] || { echo "error: --work-dir needs a value" >&2; exit 2; }
+      [ -n "$2" ] || { echo "error: --work-dir cannot be empty" >&2; exit 2; }
       WORK_DIR="$2"
+      EXPLICIT_VM_OPTS=1
       shift 2
       ;;
     --)
@@ -85,6 +131,36 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ "$EXPLICIT_LOCAL" -eq 1 ] && [ "$EXPLICIT_VM" -eq 1 ]; then
+  echo "error: --local and --use-vm cannot be used together" >&2
+  exit 2
+fi
+if [ "$EXPLICIT_VM" -eq 1 ] && { [ "$HAS_COMPILER" -eq 1 ] || [ "$HAS_STD_DIR" -eq 1 ]; }; then
+  echo "error: --compiler and --std-dir cannot be used with --use-vm" >&2
+  exit 2
+fi
+if { [ "$EXPLICIT_LOCAL" -eq 1 ] || [ "$HAS_COMPILER" -eq 1 ] || [ "$HAS_STD_DIR" -eq 1 ]; } && [ "$EXPLICIT_VM_OPTS" -eq 1 ]; then
+  echo "error: --vm and --work-dir cannot be used with --local, --compiler, or --std-dir" >&2
+  exit 2
+fi
+if [ "$HAS_COMPILER" -eq 1 ] && [[ "$COMPILER" != */* ]]; then
+  COMPILER="./$COMPILER"
+fi
+if [ "$HAS_COMPILER" -eq 1 ] && [ "$HAS_STD_DIR" -eq 0 ]; then
+  STD_DIR="$(dirname -- "$COMPILER")/std"
+fi
+if [ "$MODE" = "auto" ]; then
+  if [ "$HAS_COMPILER" -eq 1 ] || [ "$HAS_STD_DIR" -eq 1 ]; then
+    MODE="local"
+  elif [ "$EXPLICIT_VM_OPTS" -eq 1 ]; then
+    MODE="vm"
+  elif [ -f "$COMPILER" ] && [ -x "$COMPILER" ] && { [ "$USE_STD" -eq 0 ] || [ -f "$STD_DIR/manifest.tsv" ]; }; then
+    MODE="local"
+  else
+    MODE="vm"
+  fi
+fi
+
 if [ "${#POSITIONAL[@]}" -ne 2 ]; then
   usage >&2
   exit 2
@@ -104,7 +180,7 @@ if [ ! -d "$OUTPUT_DIR" ]; then
   exit 1
 fi
 
-if [[ "$WORK_DIR" != /* || "$WORK_DIR" == *:* ]]; then
+if [ "$MODE" = "vm" ] && { [[ "$WORK_DIR" != /* || "$WORK_DIR" == *:* ]]; }; then
   echo "error: --work-dir must be an absolute path without ':'" >&2
   exit 2
 fi
@@ -151,6 +227,68 @@ fi
 if [[ "$ROOT_REL" == *,* ]]; then
   echo "error: source path cannot contain ',': $ROOT_REL" >&2
   exit 2
+fi
+
+if [ "$MODE" = "local" ]; then
+  if [ ! -f "$COMPILER" ] || [ ! -x "$COMPILER" ]; then
+    echo "error: local macOS compiler not found or not executable: $COMPILER (run bash macos/build_macos_compiler.sh)" >&2
+    exit 1
+  fi
+  ROOT_ABS="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$ROOT_FILE")"
+  if [[ "$ROOT_ABS" == *,* ]]; then
+    echo "error: source path cannot contain ',': $ROOT_ABS" >&2
+    exit 2
+  fi
+  BUILD_ARGS=()
+  LIB_ARGS=()
+  if [ "$USE_STD" -eq 1 ]; then
+    if [ ! -f "$STD_DIR/manifest.tsv" ]; then
+      echo "error: stdlib manifest not found: $STD_DIR/manifest.tsv (run bash macos/build_macos_compiler.sh)" >&2
+      exit 1
+    fi
+    if [[ "$STD_DIR" == *,* ]]; then
+      echo "error: --std-dir cannot contain ',': $STD_DIR" >&2
+      exit 2
+    fi
+    LIB_NAMES=""
+    while IFS=$'\t' read -r n deps; do
+      [ -n "$n" ] || continue
+      for ext in rti rtc rto rts; do
+        if [ ! -e "$STD_DIR/$n.$ext" ]; then
+          echo "error: missing stdlib artifact: $STD_DIR/$n.$ext" >&2
+          exit 1
+        fi
+      done
+      if [ "$LEVEL_FLAG" != "--baseline" ] && [ ! -f "$STD_DIR/$n.rtg" ]; then
+        echo "error: missing stdlib artifact: $STD_DIR/$n.rtg" >&2
+        exit 1
+      fi
+      if [ -z "$deps" ]; then
+        BUILD_ARGS+=("$n=$STD_DIR/$n.rti")
+      else
+        BUILD_ARGS+=("$n=$STD_DIR/$n.rti,$deps")
+      fi
+      if [ -z "$LIB_NAMES" ]; then LIB_NAMES="$n"; else LIB_NAMES="$LIB_NAMES,$n"; fi
+    done < "$STD_DIR/manifest.tsv"
+    if [ -z "$LIB_NAMES" ]; then
+      echo "error: stdlib manifest is empty: $STD_DIR/manifest.tsv" >&2
+      exit 1
+    fi
+    LIB_ARGS+=(--library-crates "$LIB_NAMES")
+    BUILD_ARGS+=("$CRATE_NAME=$ROOT_ABS,core,std")
+  else
+    BUILD_ARGS+=("$CRATE_NAME=$ROOT_ABS")
+  fi
+  LEVEL_ARGS=()
+  if [ -n "$LEVEL_FLAG" ]; then
+    LEVEL_ARGS+=("$LEVEL_FLAG")
+  fi
+  HOST_TMP="$(mktemp -d)"
+  trap 'rm -rf "$HOST_TMP"' EXIT
+  "$COMPILER" build --unproved --target x86-64-macos "${LEVEL_ARGS[@]}" "${LIB_ARGS[@]}" \
+    --crate-name "$CRATE_NAME" --output "$HOST_TMP/program.rtimg" "${BUILD_ARGS[@]}"
+  bash "$SCRIPT_DIR/rattle-link-macos.sh" "$HOST_TMP/program.rtimg" "$OUTPUT"
+  exit 0
 fi
 
 HOST_TMP="$(mktemp -d)"
