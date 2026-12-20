@@ -122,6 +122,9 @@ fn parse_args() -> Result<Options, String> {
             if s.is_empty() {
                 return Err(String::from("rtgrep: pattern must not be empty\n"));
             }
+            if contains_byte(s.as_bytes(), b'\n') {
+                return Err(String::from("rtgrep: pattern must not contain newline\n"));
+            }
             opts.pattern.extend_from_slice(s.as_bytes());
             has_pattern = true;
         } else {
@@ -135,10 +138,10 @@ fn parse_args() -> Result<Options, String> {
     Ok(opts)
 }
 
-fn contains_nul(bytes: &[u8]) -> bool {
+fn contains_byte(bytes: &[u8], needle: u8) -> bool {
     let mut i: usize = 0;
     while i < bytes.len() {
-        if bytes[i] == 0 {
+        if bytes[i] == needle {
             return true;
         }
         i += 1;
@@ -213,6 +216,8 @@ fn search_bytes(
     }
 
     let mut cursor: usize = 0;
+    let mut counted_to: usize = 0;
+    let mut newlines_before: usize = 0;
     while cursor <= bytes.len() {
         let pos = match find_from(bytes, pattern, cursor) {
             Some(p) => p,
@@ -235,7 +240,10 @@ fn search_bytes(
                 output.push(b':');
             }
             if show_line_numbers {
-                let line_no = count_newlines_before(bytes, line_start) + 1;
+                newlines_before +=
+                    count_newlines_before(&bytes[counted_to..line_start], line_start - counted_to);
+                counted_to = line_start;
+                let line_no = newlines_before + 1;
                 push_usize(&mut output, line_no);
                 output.push(b':');
             }
@@ -263,16 +271,24 @@ fn search_bytes(
 }
 
 #[unconfined]
-fn collect_dir(dir: &PathBuf, out: &mut Vec<String>) -> Result<(), String> {
+fn collect_dir(dir: &PathBuf, out: &mut Vec<String>, had_error: &mut bool) {
     let entries = match fs::read_dir(dir) {
         Ok(rd) => rd,
-        Err(_) => return Err(format!("rtgrep: cannot read directory `{}`\n", dir.display())),
+        Err(_) => {
+            write_stderr(&format!("rtgrep: cannot read directory `{}`\n", dir.display()));
+            *had_error = true;
+            return;
+        }
     };
     let mut children = Vec::new();
     for entry in entries {
         let e = match entry {
             Ok(it) => it,
-            Err(_) => return Err(format!("rtgrep: error reading entry in `{}`\n", dir.display())),
+            Err(_) => {
+                write_stderr(&format!("rtgrep: error reading entry in `{}`\n", dir.display()));
+                *had_error = true;
+                continue;
+            }
         };
         let name = e.file_name();
         if name.as_bytes() == b".git" {
@@ -288,18 +304,64 @@ fn collect_dir(dir: &PathBuf, out: &mut Vec<String>) -> Result<(), String> {
         let p = PathBuf::from(child.as_str());
         let meta = match fs::symlink_metadata(&p) {
             Ok(m) => m,
-            Err(_) => return Err(format!("rtgrep: cannot stat `{}`\n", child.as_str())),
+            Err(_) => {
+                write_stderr(&format!("rtgrep: cannot stat `{}`\n", child.as_str()));
+                *had_error = true;
+                continue;
+            }
         };
         if meta.is_symlink() {
             continue;
         }
         if meta.is_dir() {
-            collect_dir(&p, out)?;
+            collect_dir(&p, out, had_error);
         } else if meta.is_file() {
             out.push(child);
         }
     }
-    Ok(())
+}
+
+#[unconfined]
+fn search_stdin(
+    with_prefix: bool,
+    pattern: &[u8],
+    show_line_numbers: bool,
+    count_only: bool,
+    files_only: bool,
+) -> FileResult {
+    let mut bytes = Vec::new();
+    if io::stdin().read_to_end(&mut bytes).is_err() {
+        return FileResult {
+            matched_lines: 0,
+            output: Vec::new(),
+            error: Some(String::from("rtgrep: failed reading stdin\n")),
+        };
+    }
+    if contains_byte(&bytes, 0) {
+        return FileResult {
+            matched_lines: 0,
+            output: Vec::new(),
+            error: None,
+        };
+    }
+    let label = if with_prefix || files_only {
+        Some("(standard input)")
+    } else {
+        None
+    };
+    let (matched_lines, output) = search_bytes(
+        label,
+        &bytes,
+        pattern,
+        show_line_numbers,
+        count_only,
+        files_only,
+    );
+    FileResult {
+        matched_lines,
+        output,
+        error: None,
+    }
 }
 
 #[unconfined]
@@ -321,7 +383,7 @@ fn search_file(
             };
         }
     };
-    if contains_nul(&bytes) {
+    if contains_byte(&bytes, 0) {
         return FileResult {
             matched_lines: 0,
             output: Vec::new(),
@@ -439,41 +501,40 @@ pub fn main() -> u8 {
     let mut total_matches: usize = 0;
     let mut had_error = false;
 
-    if opts.paths.is_empty() || (opts.paths.len() == 1 && opts.paths[0].as_str() == "-") {
-        let mut bytes = Vec::new();
-        if io::stdin().read_to_end(&mut bytes).is_err() {
-            write_stderr("rtgrep: failed reading stdin\n");
+    if opts.paths.is_empty() {
+        let r = search_stdin(
+            false,
+            &opts.pattern,
+            opts.show_line_numbers,
+            opts.count_only,
+            opts.files_only,
+        );
+        if let Some(msg) = r.error {
+            write_stderr(msg.as_str());
             return 2;
         }
-        if !contains_nul(&bytes) {
-            let label = if opts.files_only { Some("(standard input)") } else { None };
-            let (matched, rendered) = search_bytes(
-                label,
-                &bytes,
-                &opts.pattern,
-                opts.show_line_numbers,
-                opts.count_only,
-                opts.files_only,
-            );
-            total_matches += matched;
-            if !rendered.is_empty() && out.write_all(&rendered).is_err() {
-                return 2;
-            }
+        if !r.output.is_empty() && out.write_all(&r.output).is_err() {
+            return 2;
         }
-        return if total_matches > 0 { 0 } else { 1 };
+        return if r.matched_lines > 0 { 0 } else { 1 };
     }
 
     let mut files = Vec::new();
     let mut walked_dir = false;
+    let mut stdin_requested = false;
     for raw in &opts.paths {
+        if raw.as_str() == "-" {
+            if !stdin_requested {
+                stdin_requested = true;
+                files.push(String::from("-"));
+            }
+            continue;
+        }
         let p = PathBuf::from(raw.as_str());
         match fs::metadata(&p) {
             Ok(meta) if meta.is_dir() => {
                 walked_dir = true;
-                if let Err(msg) = collect_dir(&p, &mut files) {
-                    write_stderr(msg.as_str());
-                    had_error = true;
-                }
+                collect_dir(&p, &mut files, &mut had_error);
             }
             Ok(_) => {
                 files.push(String::from(raw.as_str()));
@@ -486,8 +547,35 @@ pub fn main() -> u8 {
     }
 
     let with_prefix = walked_dir || opts.paths.len() > 1 || files.len() > 1;
+    let mut file_targets = Vec::new();
+    if stdin_requested {
+        let r = search_stdin(
+            with_prefix,
+            &opts.pattern,
+            opts.show_line_numbers,
+            opts.count_only,
+            opts.files_only,
+        );
+        if let Some(msg) = r.error {
+            write_stderr(msg.as_str());
+            had_error = true;
+        } else {
+            total_matches += r.matched_lines;
+            if !r.output.is_empty() && out.write_all(&r.output).is_err() {
+                return 2;
+            }
+        }
+        for f in files {
+            if f.as_str() != "-" {
+                file_targets.push(f);
+            }
+        }
+    } else {
+        file_targets = files;
+    }
+
     let results = search_files_parallel(
-        &files,
+        &file_targets,
         with_prefix,
         &opts.pattern,
         opts.show_line_numbers,

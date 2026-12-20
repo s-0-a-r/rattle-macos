@@ -38,6 +38,11 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ "${#ONLY_ARGS[@]}" -gt 0 ] && [ "$TRIAL" -ne 1 ]; then
+  echo "error: --only requires --trial" >&2
+  exit 2
+fi
+
 if [[ "$WORK_DIR" != /* || "$WORK_DIR" == *:* ]]; then
   echo "error: --work-dir must be an absolute path without ':'" >&2
   exit 2
@@ -86,27 +91,53 @@ limactl shell "$VM" -- nerdctl run --rm --platform linux/amd64 \
         sed "s|^antt:std|antt/lib|; s|^antt:native|antt/lib/native|; s|^antt:reals|antt/lib/reals|; s|^antt:text|antt/lib/native-text|; s|^antt:|antt/port/|; s|^logic/linux/table|build/call-table|"
     )
 
-    if [ ! -f "$CACHE/logic.hashes" ] || ! grep -q "^text " "$CACHE/logic.hashes"; then
+    STAGE="$(mktemp -d "$CACHE/.stage.XXXXXX")"
+    trap '\''rm -rf "$STAGE"'\'' EXIT
+
+    NEED_LOGIC_HASHES=0
+    if [ ! -f "$CACHE/logic.hashes" ] || ! grep -q "^text " "$CACHE/logic.hashes" || [ "$R" -nt "$CACHE/logic.hashes" ] || [ bazel/BUILD.bazel -nt "$CACHE/logic.hashes" ]; then
+      NEED_LOGIC_HASHES=1
+    else
+      for entry in "${LOGIC_ENTRIES[@]}"; do
+        read -r folder _ <<< "$entry"
+        if [ -n "$(find -L "$folder/src" -name "*.antt" -newer "$CACHE/logic.hashes" -print -quit)" ]; then
+          NEED_LOGIC_HASHES=1
+          break
+        fi
+      done
+    fi
+
+    if [ "$NEED_LOGIC_HASHES" -eq 1 ]; then
       echo "Generating logic.hashes..."
-      rm -f "$CACHE/logic.hashes.tmp"
       for entry in "${LOGIC_ENTRIES[@]}"; do
         read -r folder library <<< "$entry"
         files=$(find -L "$folder/src" -name "*.antt" -printf "%P\n" | sort)
-        bash bazel/hash_library.sh "$library" "$folder/src" $files >> "$CACHE/logic.hashes.tmp"
+        bash bazel/hash_library.sh "$library" "$folder/src" $files >> "$STAGE/logic.hashes"
       done
-      mv -f "$CACHE/logic.hashes.tmp" "$CACHE/logic.hashes"
+      mv -f "$STAGE/logic.hashes" "$CACHE/logic.hashes"
     fi
 
     LOGIC_ARGS=(--logic-hashes "$CACHE/logic.hashes" "${LOGIC_FLAGS[@]}")
 
-    if [ ! -d "$CACHE/core.logic" ]; then
+    if [ ! -d "$CACHE/core.logic" ] || [ "$R" -nt "$CACHE/core.logic" ] || [ "$CACHE/logic.hashes" -nt "$CACHE/core.logic" ]; then
       echo "Checking AnTT logic libraries (cached under build/prover-cache/core.logic)..."
-      rm -rf "$CACHE/core.logic.tmp"
-      "$R" logic --crate-name core --library-crates core --threads 8 --output "$CACHE/core.logic.tmp" "${LOGIC_ARGS[@]}"
-      mv "$CACHE/core.logic.tmp" "$CACHE/core.logic"
+      "$R" logic --crate-name core --library-crates core --threads 8 --output "$STAGE/core.logic" "${LOGIC_ARGS[@]}"
+      rm -rf "$CACHE/core.logic.old"
+      if [ -d "$CACHE/core.logic" ]; then
+        mv "$CACHE/core.logic" "$CACHE/core.logic.old"
+      fi
+      mv "$STAGE/core.logic" "$CACHE/core.logic"
+      rm -rf "$CACHE/core.logic.old"
     fi
 
-    if [ ! -f "$CACHE/core.contracts" ] || [ ! -f "$CACHE/core.contracts.below" ] || [ ! -f "$CACHE/core.contracts.layouts" ]; then
+    NEED_CORE_CONTRACTS=0
+    if [ ! -f "$CACHE/core.contracts" ] || [ ! -f "$CACHE/core.contracts.below" ] || [ ! -f "$CACHE/core.contracts.layouts" ] || [ "$R" -nt "$CACHE/core.contracts" ] || [ "$CACHE/logic.hashes" -nt "$CACHE/core.contracts" ] || [ "$CACHE/core.logic" -nt "$CACHE/core.contracts" ] || [ library/core/src/lib.rt -nt "$CACHE/core.contracts" ]; then
+      NEED_CORE_CONTRACTS=1
+    elif [ -n "$(find -L library/core/specs -name "*.antt" -newer "$CACHE/core.contracts" -print -quit)" ] || [ -n "$(find -L library/core/proofs -path "*/proofs/Impls*.antt" -newer "$CACHE/core.contracts" -print -quit)" ]; then
+      NEED_CORE_CONTRACTS=1
+    fi
+
+    if [ "$NEED_CORE_CONTRACTS" -eq 1 ]; then
       echo "Checking core contracts (cached under build/prover-cache/core.contracts)..."
       CORE_SPECS=()
       while read -r spec; do
@@ -115,18 +146,15 @@ limactl shell "$VM" -- nerdctl run --rm --platform linux/amd64 \
         find -L library/core/specs -name "*.antt" -printf "%P=%p\n" | sort
         find -L library/core/proofs -path "*/proofs/Impls*.antt" -printf "../proofs/%P=%p\n" | sort
       )
-      rm -f "$CACHE/core.contracts.tmp" "$CACHE"/core.contracts.tmp.*
-      rm -rf "$CACHE/core.contracts.tmp.cache"
       "$R" contracts --crate-name core --library-crates core --threads 8 \
-        --output "$CACHE/core.contracts.tmp" "${LOGIC_ARGS[@]}" --checked-logic "$CACHE/core.logic" \
+        --output "$STAGE/core.contracts" "${LOGIC_ARGS[@]}" --checked-logic "$CACHE/core.logic" \
         "${CORE_SPECS[@]}" library/core/src/lib.rt
-      for sidecar in "$CACHE"/core.contracts.tmp.*; do
+      for sidecar in "$STAGE"/core.contracts.*; do
         if [ -f "$sidecar" ]; then
-          mv -f "$sidecar" "${sidecar/core.contracts.tmp./core.contracts.}"
+          mv -f "$sidecar" "$CACHE/$(basename "$sidecar")"
         fi
       done
-      mv -f "$CACHE/core.contracts.tmp" "$CACHE/core.contracts"
-      rm -rf "$CACHE/core.contracts.tmp.cache"
+      mv -f "$STAGE/core.contracts" "$CACHE/core.contracts"
     fi
 
     SPEC_ARGS=()
