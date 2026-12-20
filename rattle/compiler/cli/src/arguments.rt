@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-20
 
 //! The command line.
 
@@ -133,6 +134,10 @@ limits of the interpreter; the last three also hold for constants:
   --max-interpreted-block-bytes BYTES  the largest block of memory (default: 1 GiB)
   --max-interpreted-elements COUNT     the parts of one value (default: 16777216)
 
+options of link:
+  --target NAME  x86-64-linux (default) or x86-64-macos, which emits a standalone image
+                 for macos/rattle-link-macos.sh
+
 options of link and verdict:
   --stack-size BYTES   the stack size to use when `ulimit -s` is too large (default: 8 MiB)
   --table-space BYTES  room for the tables that generic code builds (default: 256 MiB)
@@ -168,6 +173,12 @@ pub enum Step {
     Typing,
     Verdict,
     TestList,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    X86_64Linux,
+    X86_64Macos,
 }
 
 /// How much to optimize. Each names a preset of the backend's `Config`.
@@ -225,6 +236,7 @@ pub struct Arguments<'a> {
     stack_size: u64,
     table_space: u64,
     pub uses_avx512: bool,
+    target: Option<Target>,
     pub foreign_stack: u64,
     search_depth: u32,
     effort: EffortConfig,
@@ -281,6 +293,7 @@ impl<'a> Arguments<'a> {
             stack_size: limits::DEFAULT_STACK_BYTES,
             table_space: limits::DEFAULT_TABLE_SPACE_BYTES,
             uses_avx512: false,
+            target: None,
             foreign_stack: limits::DEFAULT_FOREIGN_STACK_BYTES,
             search_depth: limits::DEFAULT_SEARCH_DEPTH,
             effort: EffortConfig::default(),
@@ -349,6 +362,7 @@ impl<'a> Arguments<'a> {
             return Err(String::from("error: only `interpret` takes `--seed`"));
         }
         arguments.check_image()?;
+        arguments.check_target()?;
         arguments.check_processor()?;
         arguments.check_mir()?;
         if arguments.is_trial && !matches!(arguments.step, Step::Theorem) {
@@ -497,6 +511,16 @@ impl<'a> Arguments<'a> {
         Ok(())
     }
 
+    fn check_target(&self) -> Result<(), String> {
+        if self.target.is_some() && !matches!(self.step, Step::Link) {
+            return Err(String::from("error: only `link` takes `--target`"));
+        }
+        if self.target() == Target::X86_64Macos && self.image.is_some() {
+            return Err(String::from("error: `--target x86-64-macos` cannot be used with `--image`"));
+        }
+        Ok(())
+    }
+
     /// A step also reads source files that no argument names.
     fn may_read(&self, path: &str) -> bool {
         path.ends_with(".rt")
@@ -513,6 +537,10 @@ impl<'a> Arguments<'a> {
             || matches!(self.image, Some(it) if it == path)
             || matches!(self.logic_hashes, Some(it) if it == path)
             || matches!(self.profile, Some(it) if it == path)
+    }
+
+    pub fn target(&self) -> Target {
+        self.target.unwrap_or(Target::X86_64Linux)
     }
 
     pub fn level(&self) -> Level {
@@ -614,6 +642,7 @@ impl<'a> Arguments<'a> {
             "--stack-size" => self.stack_size = parse_stack_size(value)?,
             "--table-space" => self.table_space = parse_size(value)?,
             "--processor" => self.uses_avx512 = parse_processor(value)?,
+            "--target" => self.target = Some(parse_target(value)?),
             "--foreign-stack" => self.foreign_stack = parse_size(value)?,
             "--threads" => self.threads = Some(parse_count(value)?),
             "--seed" => self.seed = Some(parse_amount(value)?),
@@ -829,6 +858,14 @@ fn parse_processor(word: &str) -> Result<bool, String> {
         "x86-64-v3" => Ok(false),
         "x86-64-v4+vbmi2+vnni+vpopcntdq" => Ok(true),
         _ => Err(format!("error: unknown processor `{word}`")),
+    }
+}
+
+fn parse_target(word: &str) -> Result<Target, String> {
+    match word {
+        "x86-64-linux" => Ok(Target::X86_64Linux),
+        "x86-64-macos" => Ok(Target::X86_64Macos),
+        _ => Err(format!("error: unknown target `{word}`")),
     }
 }
 
