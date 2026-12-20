@@ -1,0 +1,27 @@
+-- Copyright 2026 s0ar
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    List, Some, [], cond, eqb, length, refl, take, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌∷◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.rtgrep_core.specs use count_byte
+from native.List use elements, get_elem?, lengths
+from std.List use append-nil, append_assoc
+
+pub count_byte_append : (target : ℕ) (xs ys : List ℕ) → count_byte target (xs ++ ys) ≡ count_byte target xs + count_byte target ys
+count_byte_append _ [] _ = omega
+count_byte_append target (x ∷ xs) ys = grind (append_assoc, count_byte_append target xs ys)
+
+pub count_byte_take_next :
+    (target : ℕ) (xs : List ℕ) (i v : ℕ)
+    → get_elem? xs i ≡ Some v
+    → count_byte target (take (i + 1) xs) ≡ count_byte target (take i xs) + cond (eqb v target) 1 0
+count_byte_take_next target xs i v found =
+    grind (take_next, count_byte_append, found, append-nil, append_assoc)
+
+pub ruleset default_tactic =
+    (auto, elements, lengths, append-nil, append_assoc, take_next, count_byte_append, count_byte_take_next)

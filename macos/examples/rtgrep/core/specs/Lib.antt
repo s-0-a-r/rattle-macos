@@ -1,0 +1,14 @@
+-- Copyright 2026 s0ar
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use
+    List, [], cond, eqb, length, ℕ, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?
+
+abbrev pub MatchesAt : List ℕ → List ℕ → ℕ → Type 0
+MatchesAt haystack needle pos =
+    (k : ℕ) → k < length needle → get_elem? haystack (pos + k) ≡ get_elem? needle k
+
+abbrev pub count_byte : ℕ → List ℕ → ℕ
+count_byte _ [] = 0
+count_byte target (x ∷ rest) = cond (eqb x target) 1 0 + count_byte target rest

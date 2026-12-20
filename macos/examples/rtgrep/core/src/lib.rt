@@ -1,0 +1,92 @@
+// Copyright 2026 s0ar
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { from native.List use get_elem? as item_at };
+
+#[never_panics]
+pub fn matches_at(haystack: &[u8], needle: &[u8], pos: usize) -> bool
+    requires fits { pos + length needle.now ≤ length haystack.now }
+    ensures matches { result ≡ true ↔ specs.MatchesAt haystack.now needle.now pos }
+{
+    let mut k: usize = 0;
+    while k < needle.len() {
+        if haystack[pos + k] != needle[k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+#[never_panics]
+pub fn find_from(haystack: &[u8], needle: &[u8], start: usize) -> Option<usize>
+    requires non_empty { 0 < length needle.now }
+    requires in_bounds { start ≤ length haystack.now }
+    ensures hit {
+        (pos : ℕ) → result ≡ Some pos
+        → start ≤ pos
+          × pos + length needle.now ≤ length haystack.now
+          × specs.MatchesAt haystack.now needle.now pos
+    }
+    ensures earliest {
+        (pos : ℕ) → result ≡ Some pos
+        → (j : ℕ) → start ≤ j → j < pos → ¬ (specs.MatchesAt haystack.now needle.now j)
+    }
+    ensures miss {
+        result ≡ None
+        → (j : ℕ) → start ≤ j → j + length needle.now ≤ length haystack.now
+        → ¬ (specs.MatchesAt haystack.now needle.now j)
+    }
+{
+    if haystack.len() - start < needle.len() {
+        return None;
+    }
+    let last = haystack.len() - needle.len();
+    let mut pos = start;
+    while pos <= last {
+        if matches_at(haystack, needle, pos) {
+            return Some(pos);
+        }
+        pos += 1;
+    }
+    None
+}
+
+#[never_panics]
+pub fn find_line_bounds(text: &[u8], pos: usize) -> (usize, usize)
+    requires in_bounds { pos < length text.now }
+    ensures bounds { result.0 ≤ pos × pos ≤ result.1 × result.1 ≤ length text.now }
+    ensures no_newline { (k : ℕ) → result.0 ≤ k → k < result.1 → item_at text.now k ≢ Some 10 }
+    ensures start_edge { result.0 ≡ 0 ⊎ item_at text.now (result.0 - 1) ≡ Some 10 }
+    ensures end_edge { result.1 ≡ length text.now ⊎ item_at text.now result.1 ≡ Some 10 }
+{
+    let mut start = pos;
+    while start > 0 && text[start - 1] != 10 {
+        start -= 1;
+    }
+    let mut end = pos;
+    while end < text.len() && text[end] != 10 {
+        end += 1;
+    }
+    (start, end)
+}
+
+#[never_panics]
+pub fn count_newlines_before(text: &[u8], pos: usize) -> usize
+    requires in_bounds { pos ≤ length text.now }
+    ensures exact { result ≡ specs.count_byte 10 (take pos text.now) }
+    ensures bound { result ≤ pos }
+{
+    let mut i: usize = 0;
+    let mut count: usize = 0;
+    while i < pos {
+        if text[i] == 10 {
+            count += 1;
+        }
+        i += 1;
+    }
+    count
+}

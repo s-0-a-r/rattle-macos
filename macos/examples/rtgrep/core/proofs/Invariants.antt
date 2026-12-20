@@ -1,0 +1,51 @@
+-- Copyright 2026 s0ar
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Some, length, take, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.rtgrep_core.crate.given use
+    count_newlines_before-given, find_from-given, find_line_bounds-given, matches_at-given
+from Rattle.rtgrep_core.specs use MatchesAt, count_byte
+from native.List use get_elem?
+
+abbrev pub matches_at : matches_at-given {𝓁, _}
+matches_at = record {
+  loop-k = λ now.
+      now.k ≤ length now.needle.now
+      × ((j : ℕ) → j < now.k → get_elem? now.haystack.now (now.pos + j) ≡ get_elem? now.needle.now j);
+  loop-k-measure = λ now. length now.needle - now.k;
+}
+
+abbrev pub find_from : find_from-given {𝓁, _}
+find_from = record {
+  loop-pos = λ now.
+      now.start ≤ now.pos
+      × now.pos ≤ now.last + 1
+      × ((j : ℕ) → now.start ≤ j → j < now.pos → ¬ (MatchesAt now.haystack.now now.needle.now j));
+  loop-pos-measure = λ now. now.last + 1 - now.pos;
+}
+
+abbrev pub find_line_bounds : find_line_bounds-given {𝓁, _}
+find_line_bounds = record {
+  loop-start = λ now.
+      now.start ≤ now.pos
+      × ((k : ℕ) → now.start ≤ k → k < now.pos → get_elem? now.text.now k ≢ Some 10);
+  loop-start-measure = λ now. now.start;
+  loop-end = λ now.
+      now.pos ≤ now.end
+      × now.end ≤ length now.text.now
+      × ((k : ℕ) → now.pos ≤ k → k < now.end → get_elem? now.text.now k ≢ Some 10);
+  loop-end-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub count_newlines_before : count_newlines_before-given {𝓁, _}
+count_newlines_before = record {
+  loop-i = λ now.
+      now.i ≤ now.pos
+      × now.count ≤ now.i
+      × (now.count ≡ count_byte 10 (take now.i now.text.now));
+  loop-i-measure = λ now. now.pos - now.i;
+}
