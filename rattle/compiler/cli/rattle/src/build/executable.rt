@@ -1,15 +1,17 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-20
 
 //! The executable of an incremental build, which each link patches if it can.
 
 use super::stamp::Stamp;
-use cli::arguments::Arguments;
+use cli::arguments::{Arguments, Target};
 use cli::{disk, steps};
 use codegen::{Program, Seen};
 use link::{Patch, Update};
 use object::Object;
 use pool::Pool;
+use runtime::Starter;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::FileExt;
@@ -59,9 +61,18 @@ impl Executable {
     ) -> Result<(), String> {
         self.check_needs_no_image(&objects)?;
 
+        let starter = match arguments.target() {
+            Target::X86_64Linux => Starter::Linux,
+            Target::X86_64Macos => Starter::Darwin,
+        };
         let mut program = match self.take_patchable() {
             Some(program) => program,
-            None => Program::new(arguments.crate_name, arguments.limits, arguments.runtime()),
+            None => Program::new_for(
+                arguments.crate_name,
+                starter,
+                arguments.limits,
+                arguments.runtime(),
+            ),
         };
         match program.link_shared(objects, pool) {
             Ok(update) => self.write(&update)?,

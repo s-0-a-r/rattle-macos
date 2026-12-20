@@ -134,9 +134,9 @@ limits of the interpreter; the last three also hold for constants:
   --max-interpreted-block-bytes BYTES  the largest block of memory (default: 1 GiB)
   --max-interpreted-elements COUNT     the parts of one value (default: 16777216)
 
-options of link:
+options of build and link:
   --target NAME  x86-64-linux (default) or x86-64-macos, which emits a standalone image
-                 for macos/rattle-link-macos.sh
+                 for macos/rattle-link-macos.sh (not valid with --image or build -O3)
 
 options of link and verdict:
   --stack-size BYTES   the stack size to use when `ulimit -s` is too large (default: 8 MiB)
@@ -512,11 +512,16 @@ impl<'a> Arguments<'a> {
     }
 
     fn check_target(&self) -> Result<(), String> {
-        if self.target.is_some() && !matches!(self.step, Step::Link) {
-            return Err(String::from("error: only `link` takes `--target`"));
+        if self.target.is_some() && !matches!(self.step, Step::Build | Step::Link) {
+            return Err(String::from("error: only `build` and `link` take `--target`"));
         }
-        if self.target() == Target::X86_64Macos && self.image.is_some() {
-            return Err(String::from("error: `--target x86-64-macos` cannot be used with `--image`"));
+        if self.target() == Target::X86_64Macos {
+            if self.image.is_some() {
+                return Err(String::from("error: `--target x86-64-macos` cannot be used with `--image`"));
+            }
+            if matches!(self.step, Step::Build) && matches!(self.level(), Level::O3) {
+                return Err(String::from("error: `build` doesn't take `-O3` with `--target x86-64-macos`"));
+            }
         }
         Ok(())
     }
