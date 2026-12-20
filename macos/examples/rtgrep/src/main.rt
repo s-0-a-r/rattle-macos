@@ -1,0 +1,518 @@
+// Copyright 2026 s0ar
+// SPDX-License-Identifier: Apache-2.0
+
+use rtgrep_core::{count_newlines_before, find_from, find_line_bounds};
+use std::env;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
+use std::thread;
+
+#[derive(Drop)]
+struct Options {
+    show_line_numbers: bool,
+    count_only: bool,
+    files_only: bool,
+    jobs: usize,
+    pattern: Vec<u8>,
+    paths: Vec<String>,
+    show_help: bool,
+}
+
+#[derive(Drop)]
+struct FileResult {
+    matched_lines: usize,
+    output: Vec<u8>,
+    error: Option<String>,
+}
+
+fn usage() -> &'static str {
+    "usage: rtgrep [OPTION]... PATTERN [PATH]...\n\
+\n\
+Searches literal byte patterns using the AnTT-verified rtgrep_core crate.\n\
+\n\
+options:\n\
+  -n, --line-number         show 1-based line numbers (default)\n\
+      --no-line-number      omit line numbers\n\
+  -c, --count               print only the count of matching lines per file\n\
+  -l, --files-with-matches  print only paths containing matches\n\
+  -j, --jobs N              worker threads for multi-file search (default: available CPUs)\n\
+  -h, --help                show this help text\n\
+      --                    end of options\n"
+}
+
+fn parse_usize(text: &str) -> Option<usize> {
+    if text.is_empty() {
+        return None;
+    }
+    let mut val: usize = 0;
+    for &b in text.as_bytes() {
+        if b < b'0' || b > b'9' {
+            return None;
+        }
+        val = val.checked_mul(10)?.checked_add((b - b'0') as usize)?;
+    }
+    Some(val)
+}
+
+#[unconfined]
+fn default_jobs() -> usize {
+    match thread::available_parallelism() {
+        Ok(n) => n.get(),
+        Err(_) => 1,
+    }
+}
+
+#[unconfined]
+fn parse_args() -> Result<Options, String> {
+    let mut opts = Options {
+        show_line_numbers: true,
+        count_only: false,
+        files_only: false,
+        jobs: default_jobs(),
+        pattern: Vec::new(),
+        paths: Vec::new(),
+        show_help: false,
+    };
+
+    let mut args = env::args();
+    let _ = args.next();
+    let mut end_of_opts = false;
+    let mut has_pattern = false;
+
+    loop {
+        let arg = match args.next() {
+            Some(a) => a,
+            None => break,
+        };
+        let s = arg.as_str();
+        if !end_of_opts && s == "--" {
+            end_of_opts = true;
+            continue;
+        }
+        if !end_of_opts && !has_pattern && s.starts_with("-") && s != "-" {
+            if s == "-h" || s == "--help" {
+                opts.show_help = true;
+                return Ok(opts);
+            } else if s == "-n" || s == "--line-number" {
+                opts.show_line_numbers = true;
+            } else if s == "--no-line-number" {
+                opts.show_line_numbers = false;
+            } else if s == "-c" || s == "--count" {
+                opts.count_only = true;
+                opts.files_only = false;
+            } else if s == "-l" || s == "--files-with-matches" {
+                opts.files_only = true;
+                opts.count_only = false;
+            } else if s == "-j" || s == "--jobs" {
+                let raw = match args.next() {
+                    Some(v) => v,
+                    None => return Err(String::from("rtgrep: -j requires a positive integer\n")),
+                };
+                match parse_usize(raw.as_str()) {
+                    Some(n) if n >= 1 => opts.jobs = n,
+                    _ => return Err(format!("rtgrep: invalid job count `{}`\n", raw.as_str())),
+                }
+            } else {
+                return Err(format!("rtgrep: unknown option `{s}`\n"));
+            }
+            continue;
+        }
+        if !has_pattern {
+            if s.is_empty() {
+                return Err(String::from("rtgrep: pattern must not be empty\n"));
+            }
+            opts.pattern.extend_from_slice(s.as_bytes());
+            has_pattern = true;
+        } else {
+            opts.paths.push(arg);
+        }
+    }
+
+    if !has_pattern {
+        return Err(String::from(usage()));
+    }
+    Ok(opts)
+}
+
+fn contains_nul(bytes: &[u8]) -> bool {
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0 {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn push_usize(out: &mut Vec<u8>, mut value: usize) {
+    let mut digits = [0u8; 20];
+    let mut len: usize = 0;
+    if value == 0 {
+        out.push(b'0');
+        return;
+    }
+    while value > 0 {
+        digits[len] = b'0' + (value % 10) as u8;
+        value /= 10;
+        len += 1;
+    }
+    while len > 0 {
+        len -= 1;
+        out.push(digits[len]);
+    }
+}
+
+fn bytes_lt(a: &[u8], b: &[u8]) -> bool {
+    let mut i: usize = 0;
+    while i < a.len() && i < b.len() {
+        if a[i] < b[i] {
+            return true;
+        }
+        if a[i] > b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    a.len() < b.len()
+}
+
+fn sort_strings(items: &mut Vec<String>) {
+    let mut i: usize = 1;
+    while i < items.len() {
+        let mut j = i;
+        while j > 0 && bytes_lt(items[j].as_bytes(), items[j - 1].as_bytes()) {
+            items.swap(j, j - 1);
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+fn search_bytes(
+    label: Option<&str>,
+    bytes: &[u8],
+    pattern: &[u8],
+    show_line_numbers: bool,
+    count_only: bool,
+    files_only: bool,
+) -> (usize, Vec<u8>) {
+    let mut output = Vec::new();
+    let mut matched_lines: usize = 0;
+    if pattern.is_empty() || bytes.is_empty() {
+        if count_only {
+            if let Some(name) = label {
+                output.extend_from_slice(name.as_bytes());
+                output.push(b':');
+            }
+            output.push(b'0');
+            output.push(b'\n');
+        }
+        return (0, output);
+    }
+
+    let mut cursor: usize = 0;
+    while cursor <= bytes.len() {
+        let pos = match find_from(bytes, pattern, cursor) {
+            Some(p) => p,
+            None => break,
+        };
+        let (line_start, line_end) = find_line_bounds(bytes, pos);
+        matched_lines += 1;
+
+        if files_only {
+            if let Some(name) = label {
+                output.extend_from_slice(name.as_bytes());
+                output.push(b'\n');
+            }
+            return (1, output);
+        }
+
+        if !count_only {
+            if let Some(name) = label {
+                output.extend_from_slice(name.as_bytes());
+                output.push(b':');
+            }
+            if show_line_numbers {
+                let line_no = count_newlines_before(bytes, line_start) + 1;
+                push_usize(&mut output, line_no);
+                output.push(b':');
+            }
+            output.extend_from_slice(&bytes[line_start..line_end]);
+            output.push(b'\n');
+        }
+
+        if line_end < bytes.len() {
+            cursor = line_end + 1;
+        } else {
+            break;
+        }
+    }
+
+    if count_only {
+        if let Some(name) = label {
+            output.extend_from_slice(name.as_bytes());
+            output.push(b':');
+        }
+        push_usize(&mut output, matched_lines);
+        output.push(b'\n');
+    }
+
+    (matched_lines, output)
+}
+
+#[unconfined]
+fn collect_dir(dir: &PathBuf, out: &mut Vec<String>) -> Result<(), String> {
+    let entries = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(_) => return Err(format!("rtgrep: cannot read directory `{}`\n", dir.display())),
+    };
+    let mut children = Vec::new();
+    for entry in entries {
+        let e = match entry {
+            Ok(it) => it,
+            Err(_) => return Err(format!("rtgrep: error reading entry in `{}`\n", dir.display())),
+        };
+        let name = e.file_name();
+        if name.as_bytes() == b".git" {
+            continue;
+        }
+        let path = e.path();
+        if let Some(s) = path.to_str() {
+            children.push(String::from(s));
+        }
+    }
+    sort_strings(&mut children);
+    for child in children {
+        let p = PathBuf::from(child.as_str());
+        let meta = match fs::symlink_metadata(&p) {
+            Ok(m) => m,
+            Err(_) => return Err(format!("rtgrep: cannot stat `{}`\n", child.as_str())),
+        };
+        if meta.is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_dir(&p, out)?;
+        } else if meta.is_file() {
+            out.push(child);
+        }
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn search_file(
+    path: &str,
+    with_prefix: bool,
+    pattern: &[u8],
+    show_line_numbers: bool,
+    count_only: bool,
+    files_only: bool,
+) -> FileResult {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(_) => {
+            return FileResult {
+                matched_lines: 0,
+                output: Vec::new(),
+                error: Some(format!("rtgrep: cannot read `{path}`\n")),
+            };
+        }
+    };
+    if contains_nul(&bytes) {
+        return FileResult {
+            matched_lines: 0,
+            output: Vec::new(),
+            error: None,
+        };
+    }
+    let label = if with_prefix || files_only { Some(path) } else { None };
+    let (matched_lines, output) = search_bytes(
+        label,
+        &bytes,
+        pattern,
+        show_line_numbers,
+        count_only,
+        files_only,
+    );
+    FileResult {
+        matched_lines,
+        output,
+        error: None,
+    }
+}
+
+#[unconfined]
+fn search_files_parallel(
+    files: &[String],
+    with_prefix: bool,
+    pattern: &[u8],
+    show_line_numbers: bool,
+    count_only: bool,
+    files_only: bool,
+    jobs: usize,
+) -> Vec<FileResult> {
+    let n = files.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let workers = if jobs < n { jobs } else { n };
+    if workers <= 1 {
+        let mut results = Vec::new();
+        for f in files {
+            results.push(search_file(
+                f.as_str(),
+                with_prefix,
+                pattern,
+                show_line_numbers,
+                count_only,
+                files_only,
+            ));
+        }
+        return results;
+    }
+
+    let chunk_size = (n + workers - 1) / workers;
+    let batches: Vec<Vec<FileResult>> = thread::scope(|s| {
+        let mut handles = Vec::new();
+        let mut start: usize = 0;
+        while start < n {
+            let remaining = n - start;
+            let len = if remaining < chunk_size { remaining } else { chunk_size };
+            let slice = &files[start..start + len];
+            handles.push(s.spawn(move || {
+                let mut part = Vec::new();
+                for f in slice {
+                    part.push(search_file(
+                        f.as_str(),
+                        with_prefix,
+                        pattern,
+                        show_line_numbers,
+                        count_only,
+                        files_only,
+                    ));
+                }
+                part
+            }));
+            start += len;
+        }
+        let mut out = Vec::new();
+        for h in handles {
+            out.push(h.join());
+        }
+        out
+    });
+
+    let mut flat = Vec::new();
+    for batch in batches {
+        for r in batch {
+            flat.push(r);
+        }
+    }
+    flat
+}
+
+#[unconfined]
+fn write_stderr(msg: &str) {
+    let mut err = io::stderr();
+    let _ = err.write_all(msg.as_bytes());
+}
+
+#[unconfined]
+pub fn main() -> u8 {
+    let opts = match parse_args() {
+        Ok(o) => o,
+        Err(msg) => {
+            write_stderr(msg.as_str());
+            return 2;
+        }
+    };
+    if opts.show_help {
+        let mut out = io::stdout();
+        let _ = out.write_all(usage().as_bytes());
+        return 0;
+    }
+
+    let mut out = io::stdout();
+    let mut total_matches: usize = 0;
+    let mut had_error = false;
+
+    if opts.paths.is_empty() || (opts.paths.len() == 1 && opts.paths[0].as_str() == "-") {
+        let mut bytes = Vec::new();
+        if io::stdin().read_to_end(&mut bytes).is_err() {
+            write_stderr("rtgrep: failed reading stdin\n");
+            return 2;
+        }
+        if !contains_nul(&bytes) {
+            let label = if opts.files_only { Some("(standard input)") } else { None };
+            let (matched, rendered) = search_bytes(
+                label,
+                &bytes,
+                &opts.pattern,
+                opts.show_line_numbers,
+                opts.count_only,
+                opts.files_only,
+            );
+            total_matches += matched;
+            if !rendered.is_empty() && out.write_all(&rendered).is_err() {
+                return 2;
+            }
+        }
+        return if total_matches > 0 { 0 } else { 1 };
+    }
+
+    let mut files = Vec::new();
+    let mut walked_dir = false;
+    for raw in &opts.paths {
+        let p = PathBuf::from(raw.as_str());
+        match fs::metadata(&p) {
+            Ok(meta) if meta.is_dir() => {
+                walked_dir = true;
+                if let Err(msg) = collect_dir(&p, &mut files) {
+                    write_stderr(msg.as_str());
+                    had_error = true;
+                }
+            }
+            Ok(_) => {
+                files.push(String::from(raw.as_str()));
+            }
+            Err(_) => {
+                write_stderr(&format!("rtgrep: cannot access `{}`\n", raw.as_str()));
+                had_error = true;
+            }
+        }
+    }
+
+    let with_prefix = walked_dir || opts.paths.len() > 1 || files.len() > 1;
+    let results = search_files_parallel(
+        &files,
+        with_prefix,
+        &opts.pattern,
+        opts.show_line_numbers,
+        opts.count_only,
+        opts.files_only,
+        opts.jobs,
+    );
+
+    for r in results {
+        if let Some(msg) = r.error {
+            write_stderr(msg.as_str());
+            had_error = true;
+            continue;
+        }
+        total_matches += r.matched_lines;
+        if !r.output.is_empty() && out.write_all(&r.output).is_err() {
+            return 2;
+        }
+    }
+
+    if had_error {
+        2
+    } else if total_matches > 0 {
+        0
+    } else {
+        1
+    }
+}
