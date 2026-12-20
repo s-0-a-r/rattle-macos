@@ -31,7 +31,7 @@ extern ssize_t __getdirentries64(int fd, void *buf, size_t bufsize, off_t *posit
 #define ULF_WAKE_ALL 0x00000100u
 
 #define PAGE_BYTES 4096ull
-#define C_STACK_MARGIN (128ull * 1024ull)
+#define C_STACK_MARGIN (256ull * 1024ull)
 #define RATTLE_STACK_RESERVE 4112ull
 #define MAX_THREAD_STACK_BYTES (1ull << 34)
 
@@ -82,7 +82,17 @@ typedef struct RattleDarwinHost {
         uint64_t a5,
         uint64_t a6,
         uint64_t nr);
+    void *const *shims;
+    uint64_t shim_count;
 } RattleDarwinHost;
+
+#ifdef RATTLE_DARWIN_HAS_SHIMS
+extern void *const rattle_darwin_shims[];
+extern const uint64_t rattle_darwin_shim_count;
+#else
+static void *const rattle_darwin_shims[1] = { NULL };
+static const uint64_t rattle_darwin_shim_count = 0;
+#endif
 
 typedef struct DarwinThreadStart {
     const void *entry_descriptor;
@@ -1017,7 +1027,7 @@ int main(int argc, char **argv, char **envp) {
     g_default_stack_size = stack_size;
     uint64_t stack_low = stack_top - stack_size + C_STACK_MARGIN;
 
-    static const RattleDarwinHost host = {
+    const RattleDarwinHost host = {
         .map_pages = host_map_pages,
         .unmap_pages = host_unmap_pages,
         .remap_pages = host_remap_pages,
@@ -1026,6 +1036,8 @@ int main(int argc, char **argv, char **envp) {
         .spawn = host_spawn,
         .report = host_report,
         .syscall = host_syscall,
+        .shims = rattle_darwin_shims,
+        .shim_count = rattle_darwin_shim_count,
     };
 
     RattleEntry entry = (RattleEntry)(uintptr_t)(base + entry_off);

@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-21
 
 //! Linking a program that calls foreign code. libc starts such a program and its threads.
 //!
@@ -19,6 +20,7 @@
 #![total]
 
 mod boundary;
+mod darwin;
 mod elf;
 mod enter;
 mod image;
@@ -29,6 +31,7 @@ mod table;
 
 use base::Name;
 pub use boundary::{Boundary, ExportError};
+pub use darwin::darwin_stubs;
 pub use image::Image;
 pub use routines::{entry, library_runtime, runtime};
 pub use table::imports;

@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-21
 
 //! The routines in which a hosted program differs from a standalone one.
 //!
@@ -122,6 +123,22 @@ pub fn stub(name: &str, distance: u64) -> Definition {
     asm.emit(adapters::bound_floats());
     asm.emit(JumpIndirect(R11));
     define(Declaration::foreign(name), asm.finish_short())
+}
+
+/// Defines a foreign function as an indirect jump through `RattleDarwinHost::shims[index]`.
+pub fn darwin_stub(name: &str, index: u32) -> Definition {
+    let mut asm = Assembler::new();
+    runtime::load_darwin_shim(&mut asm, index);
+    asm.emit(adapters::bound_floats());
+    asm.emit(JumpIndirect(R11));
+    define(Declaration::foreign(name), asm.finish_short())
+}
+
+/// Satisfies `adapters::add`'s unconditional `_enter` import for one-way Darwin executables.
+pub fn darwin_unused_enter() -> Definition {
+    let mut asm = Assembler::new();
+    asm.emit(assembler::Instruction::Ud2);
+    define(adapters::enter(), asm.finish_short())
 }
 
 fn replacement(symbol: Symbol, is_library: bool, reserve: i32) -> Option<Code> {

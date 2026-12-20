@@ -211,6 +211,9 @@ pub fn link_inputs(
     if let Some(path) = arguments.image {
         return link_hosted(arguments, path, stored::load_whole(inputs, pool)?, pool);
     }
+    if let Some(shims_path) = arguments.darwin_shims {
+        return link_darwin_hosted(arguments, shims_path, stored::load_whole(inputs, pool)?, pool);
+    }
     check_needs_no_image(&stored::load_crossings(&inputs, pool)?)?;
 
     let main = ItemId::root(arguments.crate_name).child("main");
@@ -276,6 +279,47 @@ fn link_hosted(
         .join(program)
         .map_err(|error| image_error(path, &error))?;
     disk::write_executable(arguments.output, &executable)
+}
+
+#[unconfined]
+fn link_darwin_hosted(
+    arguments: &Arguments<'_>,
+    shims_path: &str,
+    objects: Vec<Object>,
+    pool: &Pool,
+) -> Result<(), String> {
+    disk::remove_old(shims_path)?;
+    let boundary = boundary_of(arguments, &objects)?;
+    if boundary.is_library() || boundary.has_exports() {
+        return Err(String::from(
+            "error: --darwin-shims only supports executables with one-way foreign imports (no exports)",
+        ));
+    }
+    let objects = adapters::add(objects, arguments.limits).map_err(
+        |error| format!("error: {}", messages::adapter_error(&error)),
+    )?;
+    let main = ItemId::root(arguments.crate_name).child("main");
+    let mut needed = pruned(objects, vec![main], pool);
+    let (stubs, c_source) = hosted::darwin_stubs(&boundary).map_err(
+        |error| image_error(shims_path, &error),
+    )?;
+    needed.push(stubs);
+
+    let (limits, config) = (arguments.limits, arguments.runtime());
+    let program = codegen::link_program_for(
+        needed,
+        arguments.crate_name,
+        runtime::Starter::Darwin,
+        limits,
+        config,
+        pool,
+    )
+    .map_err(|error| link_error(arguments, &error))?;
+
+    disk::write(shims_path, c_source.as_bytes())?;
+    let outcome = disk::write_executable(arguments.output, &program);
+    parallel::leave(pool, program.into_runs());
+    outcome
 }
 
 fn boundary_of(arguments: &Arguments<'_>, objects: &[Object]) -> Result<Boundary, String> {

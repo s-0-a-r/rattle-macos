@@ -18,7 +18,7 @@ bash macos/examples/rtgrep/build_macos.sh ./rtgrep
 bash macos/examples/rtgrep/test_macos.sh
 ```
 
-`prove.sh` runs `rattle contracts`, `rattle theorem`, and `rattle typing` for `rtgrep_core` (with `#![targets("x86_64-linux")]`) inside `rattle-bootstrap:latest` using fresh output files per run. Shared `logic.hashes`, `core.logic`, and `core.contracts` are lazily cached and freshness-checked under `build/prover-cache/` in the Lima VM workspace. `--only PREFIX` requires `--trial`.
+`prove.sh` automatically runs `rattle contracts`, `rattle theorem`, and `rattle typing` for `rtgrep_core` (with `#![targets("x86_64-linux")]`) locally on macOS with zero Lima VM calls when `rattle/build/macos/rattle` has `has_prover`, and falls back to `rattle-bootstrap:latest` otherwise (`--local` / `--use-vm` override). Shared `logic.hashes`, `core.logic`, and `core.contracts` are lazily cached and freshness-checked under `rattle/build/macos/prover-cache/` (local) or `build/prover-cache/` (VM). `--only PREFIX` requires `--trial`.
 
 `build_macos.sh` automatically uses the VM-free local macOS compiler (`rattle/build/macos/rattle`) when present, and falls back to the Lima Linux VM otherwise (`--local` / `--use-vm` override). It compiles and links the CLI binary with `rattle build --unproved --target x86-64-macos` (the `std::fs` / `std::thread` shell is unproved on macOS, while the core search crate is proved against the Linux target by AnTT).
 

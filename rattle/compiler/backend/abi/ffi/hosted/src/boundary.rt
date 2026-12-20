@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-21
 
 //! The names that a program and its image know each other by.
 
@@ -67,6 +68,10 @@ impl Boundary {
     /// Whether foreign code has the `main`.
     pub fn is_library(&self) -> bool {
         self.main.is_none()
+    }
+
+    pub fn has_exports(&self) -> bool {
+        !self.exports.is_empty()
     }
 
     /// The functions that are called from outside the objects.
