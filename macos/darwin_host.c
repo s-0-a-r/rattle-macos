@@ -1027,7 +1027,7 @@ int main(int argc, char **argv, char **envp) {
     g_default_stack_size = stack_size;
     uint64_t stack_low = stack_top - stack_size + C_STACK_MARGIN;
 
-    static const RattleDarwinHost host = {
+    const RattleDarwinHost host = {
         .map_pages = host_map_pages,
         .unmap_pages = host_unmap_pages,
         .remap_pages = host_remap_pages,

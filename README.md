@@ -13,14 +13,16 @@
 - **Stage 3 DX (PR #3).** Added `--target x86-64-macos` to `rattle build --unproved` (dev, `--baseline`, and `--incremental`, not `-O3`) and the one-command wrapper `macos/rattle-macos-build.sh`.
 - **Example `rtgrep` (PR #4).** Added `macos/examples/rtgrep/`, a parallel literal byte search CLI whose core crate (`rtgrep_core`) is `#![total]` and `#[never_panics]` and verified end-to-end with AnTT (`contracts`, `theorem`, and `typing`).
 - **VM-free local macOS compiler (PR #5).** Split the pure-Rattle backend helpers into `building.rt`, added the prover-free entrypoint `unproved.rt` and `macos/build_macos_compiler.sh` to build `rattle/build/macos/rattle` (x86-64 Mach-O under Rosetta 2), and defaulted `macos/rattle-macos-build.sh` and `macos/examples/rtgrep/build_macos.sh` to local builds with zero Lima VM calls when present.
+- **VM-free local AnTT proving (PR #6).** Extended `RattleDarwinHost` with a bounds-checked `shims`/`shim_count` table (`--darwin-shims`), linked `x86_64-apple-darwin` `antt-facade` directly into `rattle/build/macos/rattle` (`--with-prover` default, `--no-prover` opt-out), and defaulted `macos/examples/rtgrep/prove.sh` to local macOS proof checking with zero Lima VM calls.
 
 ```sh
 bash macos/build_macos_compiler.sh
+bash macos/examples/rtgrep/prove.sh
 bash macos/rattle-macos-build.sh app.rt ./app
 ./app
 ```
 
-Current macOS binaries are unproved (`--unproved`) and do not yet support `rattle build -O3 --target x86-64-macos`, `--image` C FFI, networking, `epoll`/`kqueue`, or signal delivery. Proving steps (`logic`, `contracts`, `theorem`, `typing`, `verdict`) still run in the Lima Linux VM. See [`macos/README.md`](macos/README.md) for setup, tests, and limits.
+Current macOS output binaries are unproved (`--unproved`) and do not yet support `rattle build -O3 --target x86-64-macos`, `--image` C FFI, networking, `epoll`/`kqueue`, or signal delivery. Proving `rtgrep_core` (`logic`, `contracts`, `theorem`, `typing`) and building unproved macOS binaries both run locally on macOS under Rosetta 2 with zero Linux VM calls. See [`macos/README.md`](macos/README.md) for setup, tests, and limits.
 
 ---
 

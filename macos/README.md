@@ -122,22 +122,24 @@ Current macOS limitations:
 - Direct Mach-O emission, `--image` C FFI on macOS, and `rattle build -O3 --target x86-64-macos`.
 - `ioctl(TCGETS)` zeroes the 36-byte `termios` buffer (only `isatty` status is checked).
 
-## VM-free local macOS compiler
+## VM-free local macOS compiler and AnTT prover
 
-Build the prover-free `rattle` compiler (`rattle/build/macos/rattle`) and prebuilt stdlib cache (`rattle/build/macos/std/`) once using the Lima Linux VM:
+Build the full `rattle` compiler with in-process `x86_64-apple-darwin` AnTT (`rattle/build/macos/rattle`), prebuilt stdlib cache (`rattle/build/macos/std/`), and `has_prover` marker once using the Lima Linux VM:
 
 ```sh
 bash macos/build_macos_compiler.sh
 ```
 
-After that, `macos/rattle-macos-build.sh` and `macos/examples/rtgrep/build_macos.sh` run locally on macOS (under Rosetta 2) with zero Lima VM calls by default.
+After that, `macos/rattle-macos-build.sh`, `macos/examples/rtgrep/build_macos.sh`, and `macos/examples/rtgrep/prove.sh` all run locally on macOS (under Rosetta 2) with zero Lima VM calls by default.
 
-- `--local` requires the local macOS compiler and fails if missing.
-- `--use-vm` forces building inside the Lima Linux VM.
+- `--with-prover` (default in `build_macos_compiler.sh`) links `x86_64-apple-darwin` `libantt_facade` via `--darwin-shims` and `RattleDarwinHost::shims`.
+- `--no-prover` builds the smaller prover-free `unproved.rt` compiler only (supports `--baseline`; omits AnTT).
+- `--local` requires the local macOS compiler (and `has_prover` for `prove.sh`).
+- `--use-vm` forces execution inside the Lima Linux VM.
 - `--compiler PATH` selects a custom local compiler binary (implies `--local`).
 - `--std-dir PATH` selects a custom prebuilt stdlib directory (default: `<compiler-dir>/std`).
 
-The local compiler omits AnTT (`logic`, `contracts`, `theorem`, `typing`, and `verdict` return an explicit error). Run proofs through `macos/examples/rtgrep/prove.sh` or the Linux VM.
+The local compiler runs `logic`, `contracts`, `theorem`, and `typing` locally on macOS using `rattle/build/macos/prover-cache/`. Proved macOS *output* binaries (`runtime::object` with `Starter::Darwin`) are not yet supported.
 
 ## Run host boundary tests
 

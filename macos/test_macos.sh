@@ -38,9 +38,29 @@ if bash "$SCRIPT_DIR/build_macos_compiler.sh" --work-dir "" >/dev/null 2>&1; the
   echo "error: expected build_macos_compiler.sh to reject empty --work-dir" >&2
   exit 1
 fi
+if bash "$SCRIPT_DIR/build_macos_compiler.sh" --with-prover --no-prover >/dev/null 2>&1; then
+  echo "error: expected build_macos_compiler.sh to reject --with-prover with --no-prover" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/build_macos_compiler.sh" --baseline >/dev/null 2>&1; then
+  echo "error: expected build_macos_compiler.sh to reject --baseline without --no-prover" >&2
+  exit 1
+fi
 
 if bash "$SCRIPT_DIR/rattle-link-macos.sh" "$TMP_DIR/missing.rtimg" "$TMP_DIR/out" >/dev/null 2>&1; then
   echo "error: expected rattle-link-macos.sh to fail on missing image" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/rattle-link-macos.sh" --shims "$TMP_DIR/missing.c" "$TMP_DIR/missing.rtimg" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-link-macos.sh to fail on missing shims" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/rattle-link-macos.sh" --shims "" "$TMP_DIR/missing.rtimg" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-link-macos.sh to reject empty --shims" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/rattle-link-macos.sh" --link-arg "" "$TMP_DIR/missing.rtimg" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-link-macos.sh to reject empty --link-arg" >&2
   exit 1
 fi
 
@@ -128,6 +148,23 @@ if bash "$SCRIPT_DIR/examples/rtgrep/build_macos.sh" --compiler "$TMP_DIR/rattle
 fi
 if bash "$SCRIPT_DIR/examples/rtgrep/build_macos.sh" --local --compiler "$TMP_DIR/no-such-rattle" "$TMP_DIR/out" >/dev/null 2>&1; then
   echo "error: expected rtgrep build_macos.sh to reject missing local compiler" >&2
+  exit 1
+fi
+bash "$SCRIPT_DIR/examples/rtgrep/prove.sh" --help >/dev/null
+if bash "$SCRIPT_DIR/examples/rtgrep/prove.sh" --only matches_at >/dev/null 2>&1; then
+  echo "error: expected prove.sh to reject --only without --trial" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/examples/rtgrep/prove.sh" --local --use-vm >/dev/null 2>&1; then
+  echo "error: expected prove.sh to reject --local with --use-vm" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/examples/rtgrep/prove.sh" --compiler "$TMP_DIR/rattle" --vm other-vm >/dev/null 2>&1; then
+  echo "error: expected prove.sh to reject --compiler with --vm" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/examples/rtgrep/prove.sh" --local --compiler "$TMP_DIR/no-such-rattle" >/dev/null 2>&1; then
+  echo "error: expected prove.sh to reject missing local compiler" >&2
   exit 1
 fi
 
