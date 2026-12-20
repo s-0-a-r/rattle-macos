@@ -27,6 +27,7 @@ extern int __ulock_wake(uint32_t op, void *addr, uint64_t wake_value);
 
 #define PAGE_BYTES 4096ull
 #define C_STACK_MARGIN (128ull * 1024ull)
+#define RATTLE_STACK_RESERVE 4112ull
 
 #define ELF_PT_LOAD 1u
 #define ELF_PF_X 1u
@@ -218,6 +219,9 @@ static void host_wait(const uint32_t *word, uint32_t expected, uint8_t has_timeo
 }
 
 static void host_wake(const uint32_t *word, uint32_t count) {
+    if (count == 0) {
+        return;
+    }
     uint32_t op = UL_COMPARE_AND_WAIT | (count > 1 ? ULF_WAKE_ALL : 0u);
     __ulock_wake(op, (void *)(uintptr_t)word, 0);
 }
@@ -304,6 +308,7 @@ static int64_t host_syscall(
     case 77:
         return wrap_result((int64_t)ftruncate((int)a1, (off_t)a2));
     case 79: {
+        if (a1 == 0) return -14;
         char *r = getcwd((char *)(uintptr_t)a1, (size_t)a2);
         return r == NULL ? -(int64_t)darwin_to_linux_errno(errno) : (int64_t)(strlen(r) + 1);
     }
@@ -361,6 +366,7 @@ static int64_t host_syscall(
             flags));
     }
     case 318:
+        if (a2 > (uint64_t)INT64_MAX) return -22;
         arc4random_buf((void *)(uintptr_t)a1, (size_t)a2);
         return (int64_t)a2;
     case 328:
@@ -471,9 +477,11 @@ int main(int argc, char **argv, char **envp) {
     }
 
     uint64_t span = 0;
+    int entry_exec = 0;
     for (uint64_t i = 0; i < phnum; i++) {
         const uint8_t *ph = img + phoff + i * phentsize;
         if (rd_u32(ph) != ELF_PT_LOAD) continue;
+        uint32_t flags = rd_u32(ph + 4);
         uint64_t offset = rd_u64(ph + 8);
         uint64_t vaddr = rd_u64(ph + 16);
         uint64_t filesz = rd_u64(ph + 32);
@@ -483,10 +491,13 @@ int main(int argc, char **argv, char **envp) {
             return 127;
         }
         uint64_t seg_end = vaddr + memsz;
+        if ((flags & ELF_PF_X) && entry_off >= vaddr && entry_off < seg_end) {
+            entry_exec = 1;
+        }
         if (seg_end > span) span = seg_end;
     }
     span = round_up_page(span);
-    if (span == 0 || entry_off >= span) {
+    if (span == 0 || entry_off >= span || !entry_exec) {
         fprintf(stderr, "rattle-darwin: invalid image extent or entry\n");
         return 127;
     }
@@ -514,6 +525,7 @@ int main(int argc, char **argv, char **envp) {
         uint32_t flags = rd_u32(ph + 4);
         uint64_t vaddr = rd_u64(ph + 16);
         uint64_t memsz = rd_u64(ph + 40);
+        if (memsz == 0) continue;
         uint64_t prot_start = vaddr & ~(PAGE_BYTES - 1ull);
         uint64_t prot_end = round_up_page(vaddr + memsz);
         int prot = 0;
@@ -534,7 +546,7 @@ int main(int argc, char **argv, char **envp) {
     pthread_t self = pthread_self();
     uint64_t stack_top = (uint64_t)(uintptr_t)pthread_get_stackaddr_np(self);
     uint64_t stack_size = (uint64_t)pthread_get_stacksize_np(self);
-    if (stack_size <= C_STACK_MARGIN + PAGE_BYTES) {
+    if (stack_size <= C_STACK_MARGIN + RATTLE_STACK_RESERVE + PAGE_BYTES) {
         fprintf(stderr, "rattle-darwin: stack too small\n");
         return 127;
     }
