@@ -1,6 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
-// Modified by s0ar, 2026-12-20
+// Modified by s0ar, 2026-12-20, updated 2026-12-21
 
 //! The command line.
 
@@ -136,7 +136,7 @@ limits of the interpreter; the last three also hold for constants:
 
 options of build and link:
   --target NAME  x86-64-linux (default) or x86-64-macos, which emits a standalone image
-                 for macos/rattle-link-macos.sh (not valid with --image or build -O3)
+                 for macos/rattle-link-macos.sh (not valid with --image)
   --darwin-shims FILE
                  with link --target x86-64-macos, write the C table of RattleDarwinHost shims
 
@@ -530,13 +530,8 @@ impl<'a> Arguments<'a> {
                 return Err(String::from("error: `--darwin-shims` cannot be used with `--image`"));
             }
         }
-        if self.target() == Target::X86_64Macos {
-            if self.image.is_some() {
-                return Err(String::from("error: `--target x86-64-macos` cannot be used with `--image`"));
-            }
-            if matches!(self.step, Step::Build) && matches!(self.level(), Level::O3) {
-                return Err(String::from("error: `build` doesn't take `-O3` with `--target x86-64-macos`"));
-            }
+        if self.target() == Target::X86_64Macos && self.image.is_some() {
+            return Err(String::from("error: `--target x86-64-macos` cannot be used with `--image`"));
         }
         Ok(())
     }

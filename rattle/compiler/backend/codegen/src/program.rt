@@ -1,6 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
-// Modified by s0ar, 2026-12-20
+// Modified by s0ar, 2026-12-20, updated 2026-12-21
 
 //! Linking a whole program.
 
@@ -127,6 +127,39 @@ fn link_calling_for(
         starter,
         &calls,
         &fills,
+        limits,
+        config,
+        reserve,
+    ));
+
+    let linked = link::link(&objects, pool);
+    let mut batches = Vec::new();
+    for object in objects {
+        batches.append(&mut object.into_batches());
+    }
+    parallel::leave(pool, batches);
+    linked.map_err(|error| BuildError::Link(error))
+}
+
+#[never_panics]
+pub(crate) fn link_with_starter(
+    mut objects: Vec<Object>,
+    main: Declaration,
+    starter: Starter,
+    fills: &Fills,
+    limits: CompilationConfig,
+    config: RuntimeConfig,
+    pool: &Pool,
+) -> Result<Rope, BuildError>
+    requires { AreFew fills.now.ids fills.now.holes }
+{
+    let reserve = tables::stack_reserve();
+    let calls = system_calls::in_objects(&objects, pool);
+    objects.append(&mut unproved_runtime(
+        main,
+        starter,
+        &calls,
+        fills,
         limits,
         config,
         reserve,

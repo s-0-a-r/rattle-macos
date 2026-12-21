@@ -276,6 +276,7 @@ limactl shell "$VM" -- nerdctl run --rm --platform linux/amd64 \
       cp -f "$S/$n.interface" "$OUT/std/$n.rti"
       cp -f "$S/$n.codegen-interface" "$OUT/std/$n.rtc"
       cp -f "$S/$n.object" "$OUT/std/$n.rto"
+      cp -f "$S/$n.bodies" "$OUT/std/$n.rtb"
       if [ -f "$BUILT/$n.rtg" ] && [ ! "$S/$n.bodies" -nt "$BUILT/$n.rtg" ] && [ ! "$R" -nt "$BUILT/$n.rtg" ]; then
         cp -f "$BUILT/$n.rtg" "$OUT/std/$n.rtg"
       else
@@ -403,8 +404,9 @@ cp -p "$HOST_TMP/rattle" "$STAGE_DIR/rattle"
 if [ "$WITH_PROVER" -eq 0 ] && [ -f "$OUT_DIR/has_prover" ]; then
   mv "$OUT_DIR/has_prover" "$STAGE_DIR/has_prover.old"
 fi
-if [ -d "$OUT_DIR/std" ]; then
-  mv "$OUT_DIR/std" "$STAGE_DIR/std.old"
+if [ -d "$OUT_DIR/std" ] && ! mv "$OUT_DIR/std" "$STAGE_DIR/std.old"; then
+  [ -f "$STAGE_DIR/has_prover.old" ] && mv "$STAGE_DIR/has_prover.old" "$OUT_DIR/has_prover"
+  exit 1
 fi
 if ! mv "$STAGE_DIR/std" "$OUT_DIR/std"; then
   [ -d "$STAGE_DIR/std.old" ] && mv "$STAGE_DIR/std.old" "$OUT_DIR/std"
