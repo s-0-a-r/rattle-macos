@@ -17,6 +17,7 @@ options:
   --src-dir DIR      source directory for multi-file crates (must contain root.rt)
   --no-std           compile without prebuilt standard library crates
   --baseline         use --baseline code generation instead of dev build
+  -O3                use -O3 whole-program optimizing code generation
   --local            require the VM-free local macOS compiler
   --use-vm           force building inside the Lima Linux VM
   --compiler PATH    path to local macOS rattle compiler (implies --local)
@@ -37,6 +38,8 @@ SRC_DIR=""
 HAS_SRC_DIR=0
 USE_STD=1
 LEVEL_FLAG=""
+EXPLICIT_BASELINE=0
+EXPLICIT_O3=0
 MODE="auto"
 EXPLICIT_LOCAL=0
 EXPLICIT_VM=0
@@ -72,7 +75,13 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --baseline)
+      EXPLICIT_BASELINE=1
       LEVEL_FLAG="--baseline"
+      shift
+      ;;
+    -O3)
+      EXPLICIT_O3=1
+      LEVEL_FLAG="-O3"
       shift
       ;;
     --local)
@@ -131,6 +140,10 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ "$EXPLICIT_BASELINE" -eq 1 ] && [ "$EXPLICIT_O3" -eq 1 ]; then
+  echo "error: --baseline and -O3 cannot be used together" >&2
+  exit 2
+fi
 if [ "$EXPLICIT_LOCAL" -eq 1 ] && [ "$EXPLICIT_VM" -eq 1 ]; then
   echo "error: --local and --use-vm cannot be used together" >&2
   exit 2
@@ -253,15 +266,31 @@ if [ "$MODE" = "local" ]; then
     LIB_NAMES=""
     while IFS=$'\t' read -r n deps; do
       [ -n "$n" ] || continue
-      for ext in rti rtc rto rts; do
-        if [ ! -e "$STD_DIR/$n.$ext" ]; then
+      for ext in rti rtc; do
+        if [ ! -f "$STD_DIR/$n.$ext" ]; then
           echo "error: missing stdlib artifact: $STD_DIR/$n.$ext" >&2
           exit 1
         fi
       done
-      if [ "$LEVEL_FLAG" != "--baseline" ] && [ ! -f "$STD_DIR/$n.rtg" ]; then
-        echo "error: missing stdlib artifact: $STD_DIR/$n.rtg" >&2
-        exit 1
+      if [ "$LEVEL_FLAG" = "-O3" ]; then
+        if [ ! -f "$STD_DIR/$n.rtb" ]; then
+          echo "error: missing stdlib artifact: $STD_DIR/$n.rtb (run bash macos/build_macos_compiler.sh)" >&2
+          exit 1
+        fi
+      elif [ "$LEVEL_FLAG" = "--baseline" ]; then
+        if [ ! -f "$STD_DIR/$n.rto" ]; then
+          echo "error: missing stdlib artifact: $STD_DIR/$n.rto" >&2
+          exit 1
+        fi
+      else
+        if [ ! -f "$STD_DIR/$n.rts" ]; then
+          echo "error: missing stdlib artifact: $STD_DIR/$n.rts" >&2
+          exit 1
+        fi
+        if [ ! -f "$STD_DIR/$n.rtg" ]; then
+          echo "error: missing stdlib artifact: $STD_DIR/$n.rtg" >&2
+          exit 1
+        fi
       fi
       if [ -z "$deps" ]; then
         BUILD_ARGS+=("$n=$STD_DIR/$n.rti")
@@ -342,9 +371,13 @@ limactl shell "$VM" -- nerdctl run --rm --platform linux/amd64 \
         n="$(name "$c")"
         link_if_needed "../stage3/$n.interface" "$BUILT/$n.rti"
         link_if_needed "../stage3/$n.codegen-interface" "$BUILT/$n.rtc"
-        link_if_needed "../stage3/$n.object" "$BUILT/$n.rts"
-        link_if_needed "../stage3/$n.object" "$BUILT/$n.rto"
-        if [ "$LEVEL_FLAG" != "--baseline" ]; then
+        if [ "$LEVEL_FLAG" = "-O3" ]; then
+          link_if_needed "../stage3/$n.bodies" "$BUILT/$n.rtb"
+        elif [ "$LEVEL_FLAG" = "--baseline" ]; then
+          link_if_needed "../stage3/$n.object" "$BUILT/$n.rto"
+        else
+          link_if_needed "../stage3/$n.object" "$BUILT/$n.rts"
+          link_if_needed "../stage3/$n.object" "$BUILT/$n.rto"
           if [ ! -f "$BUILT/$n.rtg" ] || [ "$S/$n.bodies" -nt "$BUILT/$n.rtg" ] || [ "$R" -nt "$BUILT/$n.rtg" ]; then
             tmp_rtg="$(mktemp "$BUILT/$n.rtg.tmp.XXXXXX")"
             trap '\''rm -f "$tmp_rtg"'\'' EXIT

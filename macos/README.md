@@ -93,6 +93,7 @@ Common options for `macos/rattle-macos-build.sh`:
 - `--src-dir DIR` compiles a multi-file crate rooted inside `DIR`.
 - `--no-std` builds a bare crate without prebuilt standard library crates.
 - `--baseline` selects baseline code generation instead of dev mode.
+- `-O3` selects whole-program optimizing code generation (mutually exclusive with `--baseline`).
 - `--crate-name NAME` overrides the crate name derived from `<root.rt>`.
 
 To invoke `rattle build` or `rattle link` directly inside `rattle-bootstrap:latest`:
@@ -107,7 +108,7 @@ bash macos/rattle-link-macos.sh out/hello.rtimg hello
 ./hello
 ```
 
-`--target x86-64-macos` is supported by `build` (dev, `--baseline`, and `--incremental`, not `-O3`) and `link` (without `--image`).
+`--target x86-64-macos` is supported by `build` (dev, `--baseline`, `--incremental`, and `-O3`) and `link` (without `--image`).
 
 `macos/darwin_host.c` supplies the `Starter::Darwin` runtime host table:
 
@@ -119,7 +120,7 @@ bash macos/rattle-link-macos.sh out/hello.rtimg hello
 Current macOS limitations:
 
 - Networking, sockets, `epoll` / `kqueue`, signal delivery, `inotify`, `timerfd`, and xattrs.
-- Direct Mach-O emission, `--image` C FFI on macOS, and `rattle build -O3 --target x86-64-macos`.
+- Direct Mach-O emission and `--image` C FFI on macOS.
 - `ioctl(TCGETS)` zeroes the 36-byte `termios` buffer (only `isatty` status is checked).
 
 ## VM-free local macOS compiler and AnTT prover

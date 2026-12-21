@@ -1,16 +1,17 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by s0ar, 2026-12-21
 
 //! A proved build's code, for linking again with the hosted runtime.
 
-use crate::program::link_with_libc;
+use crate::program::{link_with_libc, link_with_starter};
 use crate::{BuildError, fills};
 use base::ItemId;
 use limits::CompilationConfig;
 use link::Rope;
 use object::{Batch, Declaration, Object};
 use pool::Pool;
-use runtime::RuntimeConfig;
+use runtime::{RuntimeConfig, Starter};
 
 /// All of an executable but its runtime.
 #[derive(Clone, Drop)]
@@ -53,5 +54,20 @@ impl Unlinked {
             foreign_stack,
             pool,
         )
+    }
+
+    /// Links it with the chosen runtime starter. No theorem covers this.
+    #[never_panics]
+    pub fn link_for(
+        self,
+        starter: Starter,
+        limits: CompilationConfig,
+        config: RuntimeConfig,
+        pool: &Pool,
+    ) -> Result<Rope, BuildError> {
+        let objects = vec![Object::from_batches(self.batches, Vec::new())];
+        let (fills, _) = fills::of_statics(&objects, self.copies)?;
+        fills::check_short(&fills)?;
+        link_with_starter(objects, self.entry, starter, &fills, limits, config, pool)
     }
 }
