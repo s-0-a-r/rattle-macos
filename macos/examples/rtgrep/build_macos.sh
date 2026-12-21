@@ -166,23 +166,23 @@ if [ "$MODE" = "local" ]; then
   while IFS=$'\t' read -r n deps; do
     [ -n "$n" ] || continue
     for ext in rti rtc; do
-      if [ ! -e "$STD_DIR/$n.$ext" ]; then
+      if [ ! -f "$STD_DIR/$n.$ext" ]; then
         echo "error: missing stdlib artifact: $STD_DIR/$n.$ext" >&2
         exit 1
       fi
     done
     if [ "$LEVEL_FLAG" = "-O3" ]; then
-      if [ ! -e "$STD_DIR/$n.rtb" ]; then
+      if [ ! -f "$STD_DIR/$n.rtb" ]; then
         echo "error: missing stdlib artifact: $STD_DIR/$n.rtb (run bash macos/build_macos_compiler.sh)" >&2
         exit 1
       fi
     elif [ "$LEVEL_FLAG" = "--baseline" ]; then
-      if [ ! -e "$STD_DIR/$n.rto" ]; then
+      if [ ! -f "$STD_DIR/$n.rto" ]; then
         echo "error: missing stdlib artifact: $STD_DIR/$n.rto" >&2
         exit 1
       fi
     else
-      if [ ! -e "$STD_DIR/$n.rts" ]; then
+      if [ ! -f "$STD_DIR/$n.rts" ]; then
         echo "error: missing stdlib artifact: $STD_DIR/$n.rts" >&2
         exit 1
       fi

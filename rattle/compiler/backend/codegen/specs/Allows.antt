@@ -1,5 +1,6 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
+-- Modified by s0ar, 2026-12-21
 
 -- What each function may do beyond its bounds' methods. The longest path that it is in decides.
 
@@ -52,6 +53,7 @@ allowances = [
   ("program::link_hosted", unrestricted),
   ("program::link_program", unrestricted),
   ("program::link_with_libc", unrestricted),
+  ("program::link_with_starter", unrestricted),
   ("reader::impl-Items-a-for-Reader-a::limits", no_more),
   ("reader::impl-Reader-a::assumed_limits", no_more),
   ("reader::impl-Reader-a::find_read", no_more),
@@ -70,5 +72,6 @@ allowances = [
   ("unit::impl-Unit::functions", no_more),
   ("unit::impl-Unit::is_same", fallible_allocations),
   ("unit::impl-Unit::new", no_more),
+  ("unlinked::impl-Unlinked::link_for", unrestricted),
   ("unlinked::impl-Unlinked::link_hosted", unrestricted),
 ]
