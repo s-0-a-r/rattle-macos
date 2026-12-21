@@ -137,7 +137,32 @@ if bash "$SCRIPT_DIR/rattle-macos-build.sh" --local --compiler "$TMP_DIR/src" "$
   echo "error: expected rattle-macos-build.sh to reject directory as --compiler" >&2
   exit 1
 fi
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" --baseline -O3 "$TMP_DIR/valid.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject --baseline with -O3" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" -O3 --baseline "$TMP_DIR/valid.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh to reject -O3 with --baseline" >&2
+  exit 1
+fi
+printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP_DIR/stub-rattle"
+chmod +x "$TMP_DIR/stub-rattle"
+mkdir -p "$TMP_DIR/stub-std"
+printf 'core\t\n' > "$TMP_DIR/stub-std/manifest.tsv"
+touch "$TMP_DIR/stub-std/core.rti" "$TMP_DIR/stub-std/core.rtc"
+if bash "$SCRIPT_DIR/rattle-macos-build.sh" --local -O3 --compiler "$TMP_DIR/stub-rattle" --std-dir "$TMP_DIR/stub-std" "$TMP_DIR/valid.rt" "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rattle-macos-build.sh -O3 to reject missing .rtb artifact" >&2
+  exit 1
+fi
 bash "$SCRIPT_DIR/examples/rtgrep/build_macos.sh" --help >/dev/null
+if bash "$SCRIPT_DIR/examples/rtgrep/build_macos.sh" --baseline -O3 "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rtgrep build_macos.sh to reject --baseline with -O3" >&2
+  exit 1
+fi
+if bash "$SCRIPT_DIR/examples/rtgrep/build_macos.sh" -O3 --baseline "$TMP_DIR/out" >/dev/null 2>&1; then
+  echo "error: expected rtgrep build_macos.sh to reject -O3 with --baseline" >&2
+  exit 1
+fi
 if bash "$SCRIPT_DIR/examples/rtgrep/build_macos.sh" --local --use-vm "$TMP_DIR/out" >/dev/null 2>&1; then
   echo "error: expected rtgrep build_macos.sh to reject --local with --use-vm" >&2
   exit 1
